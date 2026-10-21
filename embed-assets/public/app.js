@@ -148,7 +148,9 @@ const api = {
     return json;
   },
   async deleteSftpFile(port, path, recursive = false) {
-    const r = await fetch(`/api/sftp/${port}/file?path=${encodeURIComponent(path)}&recursive=${recursive}`);
+    const r = await fetch(`/api/sftp/${port}/file?path=${encodeURIComponent(path)}&recursive=${recursive}`, {
+      method: "DELETE",
+    });
     const json = await r.json();
     if (!r.ok) throw new Error(json.error || "删除失败");
     return json;
