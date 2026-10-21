@@ -122,6 +122,8 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 | `src/path-pattern.js` | HTTP path 段级通配：编译/匹配（回溯）/具体度排序/pattern 校验 | 纯函数无状态；`*` 单段、`**` 跨段（含零段）；`validatePattern` 供 api.js 抛 `INVALID_PATH` |
 | `src/capture.js` | TCP/UDP 抓包数据平面（`node:net`/`node:dgram`） | TCP 空闲 200ms 聚合成一条日志、断连 flush、`maxBodyBytes` 截断、连接上限 200；UDP 一 datagram 一条；**纯抓包不响应**；connect/disconnect 落事件日志；可选 `protocol`/`parse` 参数给 syslog 等协议复用（同 socket 不同解析层） |
 | `src/syslog.js` | Syslog 解析器（RFC 3164 / 5424） | 纯函数 `parseSyslog(buf)`；PRI 后 `/^1 /` 判 5424 否则 3164；解析失败兜底 raw；全程 try/catch 不抛错；导出 SEVERITY_NAMES / FACILITY_NAMES（RFC 5424 §6.2.1 表） |
+| `src/sftp.js` | SFTP 服务端：SSH 握手、固定账号密码认证、sftp subsystem、文件操作分派、会话跟踪、关键操作日志 | 仅接受 password 认证；主机密钥持久化在 `<storage>/sftp/host_key`；每端口最多 50 个并发会话 |
+| `src/sftp-fs.js` | SFTP 虚拟文件系统：路径归一化/路径监狱、列表、读写、目录操作 | 纯 Node fs，无协议依赖；SFTP 与 REST 共用；单文件上限 64 MiB |
 | `src/log-buffer.js` | 500 条环形 + `subscribe(fn)` fan-out | `push()` 同步通知所有订阅者 |
 | `src/sse.js` | SSE helper + 客户端集合 | `sseMiddleware()` 返回 `{clients, handler}`；不调用 `next()` |
 | `src/errors.js` | `AppError(status, code, message)` + 信封 | 所有 API 错误统一经 `toErrorResponse`/`statusFor` |
@@ -131,6 +133,9 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 | `src/wsdl.js` | WSDL 解析/骨架生成/地址重写 | `parseWsdl` 抛 `INVALID_WSDL`；`rewriteAddress` 纯正则改写 location，不重建 XML 树 |
 | `src/soap-router.js` | SOAP 版本识别/操作名提取/operation 匹配/Fault 生成 | 纯函数；匹配优先级：action 精确 > action 末段 > Body localName |
 | `src/api-services.js` | `/api/services` + `/api/wsdl` 路由 | `toPublicService` 剥 wsdl 原文换 `hasWsdl`；operations 路由返回整个 service |
+| `src/api-sftp.js` | `/api/sftp/:port/*` 文件管理 REST | 直接操作磁盘，不依赖引擎运行状态；路径校验复用 `sftp-fs.js` |
+
+**MCP**：`src/mcp-tools.js` 定义全部工具（与 REST 路由 1:1 映射）。共 21 个工具：新增 `list_sftp_files` / `get_sftp_file` / `put_sftp_file` / `delete_sftp_file`；`create_port`/`update_port` 支持 `sftp` 凭据。
 
 ### 前端（零构建）
 
@@ -173,7 +178,7 @@ test/
 6. **端口一等实体**：`data.json` v2 含 `ports: [{port, enabled}]`（v3 起加 `type`；另有可选 `name` 展示名——创建/补建时留空则按类型自动生成 `API-N`/`WS-N`/`TCP-N`/`UDP-N`/`SYSLOG-N`，规则见 `src/port-name.js`，名称非唯一、非标识符）；v1 数据加载时自动迁移。禁用端口不随启动绑定；空端口绑定后全返回 404。
 7. **端点自动补建端口**：`POST/PUT /api/endpoints` 引用未知端口时自动创建 `{port, enabled: true}`，保证不存在"有接口但端口实体缺失"的状态。
 8. **桌面壳只碰进程生命周期**：src-tauri/ 不得引入 mock 业务逻辑；sidecar 协议行（MOCK_READY/MOCK_ERROR）改动必须同步更新 src-tauri/src/sidecar.rs 的 parse_handshake_line。
-9. **端口分类型**：`type: 'http'|'ws'|'tcp'|'udp'|'syslog'` 创建后不可改；资源类型必须与端口类型匹配（`PORT_TYPE_MISMATCH`——`assertHttpPort` 对一切非 http 类型拒挂端点）。tcp/udp/syslog 为纯抓包端口：无 endpoints/services 实体，同端口号跨类型也不并存（端口号全局唯一）。syslog 复用 UDP 捕获路径，注入 `protocol:'syslog'` + `parse:parseSyslog` 给 entry 挂 `syslog` 字段；record 仍记 `'udp'`，stop/隔离/状态零改动。
+9. **端口分类型**：`type: 'http'|'ws'|'tcp'|'udp'|'syslog'|'sftp'` 创建后不可改；资源类型必须与端口类型匹配（`PORT_TYPE_MISMATCH`——`assertHttpPort` 对一切非 http 类型拒挂端点）。tcp/udp/syslog 为纯抓包端口：无 endpoints/services 实体，同端口号跨类型也不并存（端口号全局唯一）。syslog 复用 UDP 捕获路径，注入 `protocol:'syslog'` + `parse:parseSyslog` 给 entry 挂 `syslog` 字段；record 仍记 `'udp'`，stop/隔离/状态零改动。sftp 端口有 `sftp: { username, password, rootDir }`，固定账号密码认证，虚拟目录位于 `<storage>/sftp/<rootDir>`。
 10. **WS 路由优先级**：`?wsdl` > SOAPAction 精确 > action 末段 > Body localName > Fault；匹配大小写敏感。
 11. **WSDL 分发必须重写地址**：`?wsdl` 返回时 `soap:address location` 重写为 mock 自身地址（含骨架生成场景）。
 12. **`GET /api/config` 不含 `services[].wsdl` 原文**（只有 `hasWsdl`）；存储层完整保留。

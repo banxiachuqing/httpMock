@@ -16,6 +16,7 @@
 - 🧬 **动态响应** —— 响应 JSON 内嵌 `{{$uuid}}`、`{{$int:1:100}}`、`{{$lorem.paragraph}}` 等生成器表达式，首次请求实时求值（faker 驱动）
 - 📝 **JSON 编辑器** —— CodeMirror 6 语法高亮 + 实时校验 + 一键格式化，跟随主题切换
 - 📊 **实时日志** —— SSE 推送，500 条环形 buffer，日志详情弹窗（pretty JSON 查看器）
+- 📂 **SFTP mock** —— 可读写的虚拟文件系统（下载/上传/mkdir/rename/remove），固定账号密码认证，关键操作实时日志；默认端口 2222，虚拟目录位于 `~/Documents/MockServer/sftp/port-<端口号>/`。MCP 提供 `list/get/put/delete_sftp_file` 四个工具。
 - 💾 **跨平台持久化** —— 配置存到 `~/Documents/MockServer/data.json`（macOS / Windows）
 - 🔌 **零构建** —— 原生 ESM + import map，无打包步骤
 
@@ -70,10 +71,11 @@ pnpm dev:desktop  # 桌面模式（Tauri 窗口）
 
 ## 🤖 MCP（AI 助手接入）
 
-内置 MCP Server（协议版本 2025-06-18，零依赖手写 JSON-RPC），提供 17 个工具全量管理 mock，两种接入方式共用同一套工具：
+内置 MCP Server（协议版本 2025-06-18，零依赖手写 JSON-RPC），提供 21 个工具全量管理 mock，两种接入方式共用同一套工具：
 
 - **端口**：`list_ports` / `create_port` / `update_port` / `delete_port`
 - **端点**：`list_endpoints` / `create_endpoint` / `update_endpoint` / `delete_endpoint`
+- **SFTP 文件**：`list_sftp_files` / `get_sftp_file` / `put_sftp_file` / `delete_sftp_file`
 - **运行时**：`runtime_start` / `runtime_stop` / `runtime_status`
 - **日志**：`get_logs` / `clear_logs`
 - **WS 服务**：`list_services` / `create_service` / `delete_service` / `update_operation`
@@ -158,7 +160,7 @@ httpWork/
 │   ├── mcp-server.js        # MCP stdio 入口：发现/自动拉起 mock server + REST 轻代理接线
 │   ├── mcp-stdio.js         # MCP 协议核心（传输无关 createMcpCore + stdio 传输壳）
 │   ├── mcp-http.js          # MCP HTTP 端点 /mcp（Streamable HTTP 无状态，设置开关门控）
-│   ├── mcp-tools.js         # MCP 工具集（17 个，与 REST 路由 1:1 映射）
+│   ├── mcp-tools.js         # MCP 工具集（21 个，与 REST 路由 1:1 映射）
 │   ├── api-ports.js         # /api/ports 端口一等实体 CRUD
 │   ├── api-preview.js       # 生成器目录 / 采样 / 预览路由
 │   ├── config-store.js      # data.json 读写 + 原子写 + 唯一性
