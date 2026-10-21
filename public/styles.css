@@ -1131,6 +1131,13 @@ body.resizing {
   color: var(--text-tertiary);
 }
 .logs-count { font-size: 11px; color: var(--text-tertiary); }
+/* 日志页协议过滤下拉：覆盖 .input 的 width:100%，在头部保持紧凑 */
+.logs-header-right .input-xs {
+  width: auto;
+  height: 26px;
+  padding: 0 var(--s-2);
+  font-size: 11.5px;
+}
 
 .toggle {
   display: flex;

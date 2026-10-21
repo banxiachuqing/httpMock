@@ -85,3 +85,42 @@ test('文件浏览器：列表、编辑、新建目录、重命名、删除、�
   await page.waitForTimeout(500);
   await expect(page.locator('#sftpList')).toContainText('upload.txt');
 });
+
+// test/e2e/sftp.spec.js —— 追加
+import ssh2 from 'ssh2';
+const { Client } = ssh2;
+
+test('SFTP 上传出现在日志流，详情字段完整，协议过滤生效', async ({ page }) => {
+  await page.goto(server.baseURL, { waitUntil: 'load' });
+  await page.waitForTimeout(800);
+  await page.evaluate(async () => {
+    await fetch('/api/ports', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ port: 19202, type: 'sftp', sftp: { username: 'mock', password: 'mock' } }),
+    });
+    await fetch('/api/runtime/start', { method: 'POST' });
+  });
+
+  const conn = await new Promise((resolve, reject) => {
+    const c = new Client();
+    c.on('ready', () => resolve(c)).on('error', reject)
+      .connect({ host: '127.0.0.1', port: 19202, username: 'mock', password: 'mock' });
+  });
+  const sftp = await new Promise((resolve, reject) =>
+    conn.sftp((err, s) => (err ? reject(err) : resolve(s))));
+  await new Promise((resolve, reject) =>
+    sftp.writeFile('/inbox.txt', Buffer.from('hi'), (err) => (err ? reject(err) : resolve())));
+  conn.end();
+
+  await page.goto(`${server.baseURL}/#/port/19202`, { waitUntil: 'load' });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#portHeader:not([hidden])');
+  const row = page.locator('.log-entry', { hasText: 'inbox.txt' }).first();
+  await expect(row).toBeVisible({ timeout: 5000 });
+  await row.click();
+  await expect(page.locator('#logDetailMeta')).toContainText('inbox.txt');
+  await expect(page.locator('#logDetailMeta')).toContainText('上传');
+
+  await page.selectOption('#logProtocolFilter', 'sftp');
+  await expect(page.locator('.log-entry .log-proto[data-protocol="sftp"]')).not.toHaveCount(0);
+});

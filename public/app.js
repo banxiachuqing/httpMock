@@ -304,6 +304,7 @@ const state = {
   runtime: "stopped",
   runtimeStatus: {}, // port -> { state, reason? }
   logs: [],
+  logProtocolFilter: "all",
   autoScroll: true,
   route: { view: "home" },
 };
@@ -338,6 +339,7 @@ const els = {
   charCount: $("#charCount"),
   logsBody: $("#logsBody"),
   logsCount: $("#logsCount"),
+  logProtocolFilter: $("#logProtocolFilter"),
   logsStatus: $("#logsStatus"),
   autoScrollToggle: $("#autoScrollToggle"),
   clearLogsBtn: $("#clearLogsBtn"),
@@ -1009,7 +1011,12 @@ function renderServicePage() {
 }
 
 function renderLogEntry(entry) {
-  if (entry.protocol === "tcp" || entry.protocol === "udp" || entry.protocol === "syslog") {
+  if (
+    entry.protocol === "tcp" ||
+    entry.protocol === "udp" ||
+    entry.protocol === "syslog" ||
+    entry.protocol === "sftp"
+  ) {
     return renderCaptureLogEntry(entry);
   }
   // 引擎/解析器告警等无请求条目（无 method/protocol，如 bind 失败、表达式解析失败）：
@@ -1099,10 +1106,15 @@ function renderCaptureLogEntry(entry) {
   });
   const remoteIp = (entry.remote || "").replace(/:\d+$/, "");
   const isSyslog = entry.protocol === "syslog";
+  const isSftp = entry.protocol === "sftp";
   const sys = isSyslog ? entry.syslog : null;
-  // 状态列：syslog 解析成功 → severity 徽标；syslog 解析失败 → 灰色 "unparsed" 徽标（spec §8）；
+  // 状态列：sftp → 失败(错误码) 或字节数；syslog 解析成功 → severity 徽标；syslog 解析失败 → 灰色 "unparsed" 徽标（spec §8）；
   // 其他抓包协议 → formatBytes；连接事件 → —
-  const statusHtml = sys
+  const statusHtml = isSftp
+    ? entry.status === "error"
+      ? `失败${entry.code ? ` (${entry.code})` : ""}`
+      : formatBytes(entry.bytes) || "—"
+    : sys
     ? `<span class="severity-badge" data-level="${syslogSeverityLevel(sys.severity)}">${SYSLOG_SEVERITY_NAMES[sys.severity] || "unparsed"}</span>`
     : isSyslog
     ? `<span class="severity-badge" data-level="debug">unparsed</span>`
@@ -1117,15 +1129,21 @@ function renderCaptureLogEntry(entry) {
     <span class="log-ip mono"></span>
     <span class="log-result"></span>
   `;
-  // Syslog 结构化：hostname · message 摘要；fallback 同其他抓包 → remote
+  // Sftp：路径列显示虚拟路径，重命名显示 old → new；Syslog 结构化：hostname · message 摘要；fallback 同其他抓包 → remote
   const pathEl = row.querySelector(".log-path");
-  if (sys?.hostname) {
+  if (isSftp) {
+    pathEl.textContent = entry.event === "rename"
+      ? `${entry.path || ""} → ${entry.toPath || ""}`
+      : `${entry.path || "—"}`;
+  } else if (sys?.hostname) {
     pathEl.textContent = `${sys.hostname} · ${syslogMessagePreview(sys.message)}`;
   } else {
     pathEl.textContent = entry.remote || "—";
   }
-  row.querySelector(".log-ip").textContent = remoteIp || "—";
-  row.querySelector(".log-result").textContent = entry.event
+  row.querySelector(".log-ip").textContent = isSftp ? entry.remote || "—" : remoteIp || "—";
+  row.querySelector(".log-result").textContent = isSftp
+    ? ({ auth: "登录", auth_failed: "登录失败", upload: "上传", download: "下载", mkdir: "建目录", rmdir: "删目录", remove: "删除", rename: "重命名" }[entry.event] || "SFTP")
+    : entry.event
     ? entry.event === "connect"
       ? "连接建立"
       : "连接断开"
@@ -1145,7 +1163,49 @@ function closeLogDetail() {
   if (els.logDetail.open) els.logDetail.close();
 }
 
+// SFTP 条目详情：协议固定显示 SFTP；meta 展示用户/事件/虚拟路径/字节数/耗时/错误码，
+// 并隐藏 HTTP 专用区块（复用同一个详情弹窗）
+function renderSftpLogDetail(entry) {
+  els.logDetailMethod.textContent = "SFTP";
+  els.logDetailMethod.dataset.method = "";
+  els.logDetailPath.textContent = entry.event === "rename"
+    ? `${entry.path || ""} → ${entry.toPath || ""}`
+    : entry.path || "—";
+  els.logDetailStatus.dataset.range = "";
+  els.logDetailStatus.textContent = entry.status === "error"
+    ? `失败${entry.code ? ` (${entry.code})` : ""}`
+    : formatBytes(entry.bytes) || "—";
+  const rows = [
+    ["时间", new Date(entry.timestamp).toLocaleString("zh-CN", { hour12: false })],
+    ["端口", String(entry.port)],
+    ["远端", entry.remote || "—"],
+    ["用户", entry.username || "—"],
+    ["事件", ({ auth: "登录", auth_failed: "登录失败", upload: "上传", download: "下载", mkdir: "建目录", rmdir: "删目录", remove: "删除", rename: "重命名" }[entry.event] || entry.event || "—")],
+    ["路径", entry.path || "—"],
+  ];
+  if (entry.toPath) rows.push(["目标路径", entry.toPath]);
+  if (entry.bytes !== undefined) rows.push(["字节数", `${entry.bytes} B`]);
+  if (entry.durationMs !== undefined) rows.push(["耗时", `${entry.durationMs} ms`]);
+  if (entry.code) rows.push(["错误码", entry.code]);
+  els.logDetailMeta.innerHTML = "";
+  for (const [k, v] of rows) {
+    const dt = document.createElement("dt");
+    dt.textContent = k;
+    const dd = document.createElement("dd");
+    dd.textContent = v;
+    els.logDetailMeta.append(dt, dd);
+  }
+  els.logDetailQuerySection.hidden = true;
+  els.logDetailHeadersSection.hidden = true;
+  els.logDetailBodySection.hidden = true;
+  els.logDetailCaptureSection.hidden = true;
+}
+
 function renderLogDetail(entry) {
+  if (entry.protocol === "sftp") {
+    renderSftpLogDetail(entry);
+    return;
+  }
   if (entry.protocol === "tcp" || entry.protocol === "udp" || entry.protocol === "syslog") {
     renderCaptureLogDetail(entry);
     return;
@@ -1345,10 +1405,12 @@ function renderCaptureLogDetail(entry) {
 }
 
 function visibleLogs() {
-  if (state.route.view !== "home") {
-    return state.logs.filter((e) => e.port === state.route.port);
+  let list = state.logs;
+  if (state.route.view !== "home") list = list.filter((e) => e.port === state.route.port);
+  if (state.logProtocolFilter !== "all") {
+    list = list.filter((e) => (e.protocol || "http") === state.logProtocolFilter);
   }
-  return state.logs;
+  return list;
 }
 
 function updateLogsCount() {
@@ -1380,7 +1442,9 @@ function appendLog(entry) {
   state.logs.push(entry);
   if (state.logs.length > 500) state.logs.splice(0, state.logs.length - 500);
   const isPortView = state.route.view !== "home";
-  const matches = !isPortView || entry.port === state.route.port;
+  const matchesProtocol = state.logProtocolFilter === "all"
+    || (entry.protocol || "http") === state.logProtocolFilter;
+  const matches = (!isPortView || entry.port === state.route.port) && matchesProtocol;
   if (matches) {
     // Remove the empty-state placeholder if it's still there so the new entry
     // appears at the top of the log list rather than below a 200px-tall gap.
@@ -1771,6 +1835,10 @@ els.clearLogsBtn.addEventListener("click", async () => {
 });
 els.autoScrollToggle.addEventListener("change", (e) => {
   state.autoScroll = e.target.checked;
+});
+els.logProtocolFilter.addEventListener("change", () => {
+  state.logProtocolFilter = els.logProtocolFilter.value;
+  renderLogsInitial();
 });
 els.settingsBtn.addEventListener("click", openSettings);
 els.settingsBackdrop.addEventListener("click", closeSettings);

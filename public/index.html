@@ -483,6 +483,14 @@
       </div>
       <div class="logs-header-right">
         <span class="logs-count mono" id="logsCount">0 条 · 最多 500</span>
+        <select id="logProtocolFilter" class="input input-xs" aria-label="协议过滤">
+          <option value="all">全部协议</option>
+          <option value="http">HTTP</option>
+          <option value="tcp">TCP</option>
+          <option value="udp">UDP</option>
+          <option value="syslog">Syslog</option>
+          <option value="sftp">SFTP</option>
+        </select>
         <label class="toggle">
           <input type="checkbox" id="autoScrollToggle" checked />
           <span class="toggle-label">自动滚动</span>
