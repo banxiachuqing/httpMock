@@ -59,6 +59,16 @@ const PATH_SCHEMA = {
   description: '以 / 开头；不得包含 ? 或 #；支持通配段 *（单段）与 **（跨段），通配符必须独占一段',
 };
 
+const SFTP_CONFIG_SCHEMA = {
+  type: 'object',
+  description: 'SFTP 凭据（仅 type=sftp 时使用；默认 mock/mock）',
+  properties: {
+    username: { type: 'string', description: '用户名 1–64 字符' },
+    password: { type: 'string', description: '密码 1–128 字符' },
+  },
+  additionalProperties: false,
+};
+
 // 只拷贝白名单字段（剔除未定义项，避免把 undefined 序列化成脏 JSON）
 function pick(obj, keys) {
   const out = {};
@@ -76,7 +86,7 @@ export function createMcpTools({ call }) {
     // ---- 端口（/api/ports，端口一等实体）----
     {
       name: 'list_ports',
-      description: '列出全部 mock 端口（含类型 http/ws/tcp/udp/syslog 与启用状态）',
+      description: '列出全部 mock 端口（含类型 http/ws/tcp/udp/syslog/sftp 与启用状态）',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       handler: () => call('GET', '/api/ports'),
     },
@@ -87,13 +97,14 @@ export function createMcpTools({ call }) {
         type: 'object',
         properties: {
           port: PORT_SCHEMA,
-          type: { enum: ['http', 'ws', 'tcp', 'udp', 'syslog'], description: '端口类型，默认 http' },
+          type: { enum: ['http', 'ws', 'tcp', 'udp', 'syslog', 'sftp'], description: '端口类型，默认 http' },
           name: { type: 'string', description: '端口名称（可选，≤50 字符，留空按类型自动生成默认名）' },
+          sftp: SFTP_CONFIG_SCHEMA,
         },
         required: ['port'],
         additionalProperties: false,
       },
-      handler: (_c, a) => call('POST', '/api/ports', pick(a, ['port', 'type', 'name'])),
+      handler: (_c, a) => call('POST', '/api/ports', pick(a, ['port', 'type', 'name', 'sftp'])),
     },
     {
       name: 'update_port',
@@ -105,15 +116,16 @@ export function createMcpTools({ call }) {
           newPort: { ...PORT_SCHEMA, description: '新端口号（改号时提供，1-65535）' },
           name: { type: 'string', description: '端口名称（改名时提供；传空字符串则重新生成默认名）' },
           enabled: { type: 'boolean', description: '启用/停用该端口' },
+          sftp: SFTP_CONFIG_SCHEMA,
         },
         required: ['port'],
         additionalProperties: false,
       },
       handler: (_c, a) => {
-        // newPort 映射为 REST body.port（改号）；name/enabled 透传（省略时不带键）
+        // newPort 映射为 REST body.port（改号）；name/enabled/sftp 透传（省略时不带键）
         const body = a.newPort !== undefined
-          ? { port: a.newPort, ...pick(a, ['name', 'enabled']) }
-          : pick(a, ['name', 'enabled']);
+          ? { port: a.newPort, ...pick(a, ['name', 'enabled', 'sftp']) }
+          : pick(a, ['name', 'enabled', 'sftp']);
         return call('PUT', `/api/ports/${a.port}`, body);
       },
     },
@@ -193,6 +205,71 @@ export function createMcpTools({ call }) {
       handler: (_c, a) => call('DELETE', `/api/endpoints/${a.id}`),
     },
 
+    // ---- SFTP 虚拟目录（/api/sftp/:port，直接操作磁盘，不依赖引擎运行状态）----
+    {
+      name: 'list_sftp_files',
+      description: '列出 SFTP 端口虚拟目录下的文件（单层，目录优先排序）',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          port: PORT_SCHEMA,
+          path: { type: 'string', description: '虚拟绝对路径，默认 /' },
+        },
+        required: ['port'],
+        additionalProperties: false,
+      },
+      handler: (_c, a) => call('GET', `/api/sftp/${a.port}/files?path=${encodeURIComponent(a.path ?? '/')}`),
+    },
+    {
+      name: 'get_sftp_file',
+      description: '读取 SFTP 虚拟目录中的文件；encoding=base64 可读二进制，utf8 下二进制返回 content:null',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          port: PORT_SCHEMA,
+          path: { type: 'string', description: '虚拟绝对路径' },
+          encoding: { enum: ['utf8', 'base64'], description: '默认 utf8' },
+        },
+        required: ['port', 'path'],
+        additionalProperties: false,
+      },
+      handler: (_c, a) => call('GET',
+        `/api/sftp/${a.port}/file?path=${encodeURIComponent(a.path)}&encoding=${a.encoding ?? 'utf8'}`),
+    },
+    {
+      name: 'put_sftp_file',
+      description: '写入/覆盖 SFTP 虚拟目录中的文件（自动补建父目录；单文件上限 64 MiB）',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          port: PORT_SCHEMA,
+          path: { type: 'string', description: '虚拟绝对路径' },
+          content: { type: 'string', description: '文件内容（文本或 base64）' },
+          encoding: { enum: ['utf8', 'base64'], description: '默认 utf8' },
+        },
+        required: ['port', 'path', 'content'],
+        additionalProperties: false,
+      },
+      handler: (_c, a) => call('PUT', `/api/sftp/${a.port}/file`,
+        pick(a, ['path', 'content', 'encoding'])),
+    },
+    {
+      name: 'delete_sftp_file',
+      description: '删除 SFTP 虚拟目录中的文件或目录（目录需 recursive=true）',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          port: PORT_SCHEMA,
+          path: { type: 'string', description: '虚拟绝对路径' },
+          recursive: { type: 'boolean', description: '递归删除目录，默认 false' },
+        },
+        required: ['port', 'path'],
+        additionalProperties: false,
+      },
+      handler: (_c, a) => call('DELETE',
+        `/api/sftp/${a.port}/file?path=${encodeURIComponent(a.path)}&recursive=${a.recursive === true}`),
+    },
+
     // ---- 运行时（mock 引擎启停与状态）----
     {
       name: 'runtime_start',
@@ -222,7 +299,7 @@ export function createMcpTools({ call }) {
         properties: {
           limit: { type: 'integer', minimum: 1, maximum: 500, description: '返回条数，默认 100' },
           port: PORT_SCHEMA,
-          protocol: { enum: ['http', 'tcp', 'udp', 'syslog'], description: '按协议过滤' },
+          protocol: { enum: ['http', 'tcp', 'udp', 'syslog', 'sftp'], description: '按协议过滤' },
         },
         additionalProperties: false,
       },

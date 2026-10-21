@@ -73,9 +73,9 @@ describe('/mcp HTTP 端点（设置开关门控）', () => {
     expect(init.body.result.serverInfo.name).toBe('mock-tools');
     expect(init.body.result.protocolVersion).toBe('2025-06-18');
 
-    // tools/list：17 个工具
+    // tools/list：21 个工具
     const list = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    expect(list.body.result.tools).toHaveLength(17);
+    expect(list.body.result.tools).toHaveLength(21);
 
     // tools/call：经 Host 回环写到真实 ConfigStore（4502 仅入库，不涉及端口绑定冲突）
     const call = await rpc(base, {

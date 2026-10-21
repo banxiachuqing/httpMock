@@ -19,11 +19,11 @@ function setup(opts) {
 }
 
 describe('MCP 工具集', () => {
-  it('工具数量与命名：17 个，name 全部唯一', () => {
+  it('工具数量与命名：21 个，name 全部唯一', () => {
     const { tools } = setup();
     const names = tools.names();
-    expect(names).toHaveLength(17);
-    expect(new Set(names).size).toBe(17);
+    expect(names).toHaveLength(21);
+    expect(new Set(names).size).toBe(21);
   });
 
   it('schema 完整性：每个工具有 name/description/inputSchema；required 是 properties 子集', () => {
@@ -175,6 +175,37 @@ describe('MCP 工具集', () => {
     const out = await tools.callTool('create_endpoint', { port: 9001, method: 'GET', path: '/hi' });
     expect(out.ok).toBe(false);
     expect(JSON.parse(out.text)).toEqual({ error: 'duplicate GET /hi on port 9001', code: 'DUPLICATE_ENDPOINT' });
+  });
+
+  it('SFTP 工具：create_port 透传 sftp，文件工具映射 REST 且对路径做 URL 编码', async () => {
+    const { tools, calls } = setup();
+    await tools.callTool('create_port', { port: 2222, type: 'sftp', sftp: { username: 'u', password: 'p' } });
+    expect(calls[0].body).toEqual({ port: 2222, type: 'sftp', sftp: { username: 'u', password: 'p' } });
+
+    await tools.callTool('list_sftp_files', { port: 2222, path: '/报表/2026 年' });
+    expect(calls[1]).toEqual({
+      method: 'GET',
+      path: `/api/sftp/2222/files?path=${encodeURIComponent('/报表/2026 年')}`,
+      body: undefined,
+    });
+
+    await tools.callTool('get_sftp_file', { port: 2222, path: '/a b.txt', encoding: 'base64' });
+    expect(calls[2].path).toBe(`/api/sftp/2222/file?path=${encodeURIComponent('/a b.txt')}&encoding=base64`);
+
+    await tools.callTool('put_sftp_file', { port: 2222, path: '/a.txt', content: 'x', encoding: 'utf8' });
+    expect(calls[3]).toEqual({
+      method: 'PUT', path: '/api/sftp/2222/file',
+      body: { path: '/a.txt', content: 'x', encoding: 'utf8' },
+    });
+
+    await tools.callTool('delete_sftp_file', { port: 2222, path: '/a', recursive: true });
+    expect(calls[4].path).toBe(`/api/sftp/2222/file?path=${encodeURIComponent('/a')}&recursive=true`);
+  });
+
+  it('get_logs 的 protocol 枚举包含 sftp', () => {
+    const { tools } = setup();
+    const def = tools.listTools().find((t) => t.name === 'get_logs');
+    expect(def.inputSchema.properties.protocol.enum).toContain('sftp');
   });
 
   it('未知工具 → ToolNotFoundError（协议层转 -32602）', async () => {
