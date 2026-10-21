@@ -26,7 +26,9 @@ function endpointLabel(entry, endpoints) {
   // 否则会被下面的 connect/disconnect 分支提前命中
   if (entry.protocol === 'sftp') {
     const label = { auth: '认证', auth_failed: '认证失败', upload: '上传', download: '下载', mkdir: '建目录', rmdir: '删目录', remove: '删除', rename: '重命名' }[entry.event] || 'SFTP';
-    return `${label} · ${entry.path || ''}`;
+    // 告警条目没有路径，用正文兜底，避免出现悬空分隔符「登录 · 」
+    const detail = entry.path || entry.message || '';
+    return detail ? `${label} · ${detail}` : label;
   }
   if (entry.protocol) {
     if (entry.event) return entry.event === 'connect' ? '连接建立' : '连接断开';

@@ -146,7 +146,10 @@ export function createSftpDetailView({ els, state, api, refreshAll }) {
           showToast({ type: 'success', message: '已删除' });
         } catch (err) { fail('删除失败：' + (err?.message || '未知错误')); }
       });
-      actions.append(rename, download, del);
+      actions.append(rename);
+      // 目录不能下载（服务端读目录内容会 400 TYPE_MISMATCH），只给文件渲染下载按钮
+      if (e.type === 'file') actions.append(download);
+      actions.append(del);
       row.append(name, size, mtime, actions);
       els.sftpList.appendChild(row);
     }
