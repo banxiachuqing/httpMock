@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -148,5 +149,77 @@ describe('createSftpServer 认证与会话', () => {
 
   it('连续畸形密钥超过重试上限时抛错', () => {
     expect(() => generateValidHostKey(() => ({ private: 'broken' }))).toThrow(/valid ed25519/);
+  });
+});
+
+// test/unit/sftp.test.js —— 追加 helper 与用例
+function openSftp(conn) {
+  return new Promise((resolve, reject) => {
+    conn.sftp((err, sftp) => (err ? reject(err) : resolve(sftp)));
+  });
+}
+
+describe('SFTP 只读操作', () => {
+  let s, conn, sftp;
+  beforeEach(async () => {
+    s = await startServer();
+    server = s.server; sessions = s.sessions;
+    conn = await connect(s.port, 'mock', 'mock');
+    sftp = await openSftp(conn);
+  });
+  afterEach(() => { if (conn) conn.end(); });
+
+  it('REALPATH 返回虚拟路径而非宿主路径', async () => {
+    const p = await new Promise((resolve, reject) =>
+      sftp.realpath('/a/b', (err, p) => (err ? reject(err) : resolve(p))));
+    expect(p).toBe('/a/b');
+    expect(p).not.toContain(root);
+  });
+
+  it('READDIR 列目录（中文/空格文件名）', async () => {
+    fs.writeFileSync(path.join(root, '报表 2026.csv'), 'x');
+    fs.mkdirSync(path.join(root, '目录'));
+    const list = await new Promise((resolve, reject) =>
+      sftp.readdir('/', (err, l) => (err ? reject(err) : resolve(l))));
+    const names = list.map((e) => e.filename);
+    expect(names).toContain('报表 2026.csv');
+    expect(names).toContain('目录');
+  });
+
+  it('1 MiB 随机二进制下载逐字节一致，并记 download 日志', async () => {
+    const data = crypto.randomBytes(1024 * 1024);
+    fs.writeFileSync(path.join(root, 'big.bin'), data);
+    const got = await new Promise((resolve, reject) =>
+      sftp.readFile('/big.bin', (err, buf) => (err ? reject(err) : resolve(buf))));
+    expect(got.equals(data)).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    const entry = logs.find((e) => e.event === 'download');
+    expect(entry).toMatchObject({ protocol: 'sftp', path: '/big.bin', bytes: data.length, status: 'ok' });
+    expect(logs.some((e) => e.event === 'list')).toBe(false);
+  });
+
+  it('空文件下载成功并记 bytes: 0', async () => {
+    fs.writeFileSync(path.join(root, 'empty.txt'), '');
+    const got = await new Promise((resolve, reject) =>
+      sftp.readFile('/empty.txt', (err, buf) => (err ? reject(err) : resolve(buf))));
+    expect(got.length).toBe(0);
+    expect(logs.find((e) => e.event === 'download')).toMatchObject({ path: '/empty.txt', bytes: 0 });
+  });
+
+  it('读取不存在的文件与越狱路径返回错误', async () => {
+    await expect(new Promise((resolve, reject) =>
+      sftp.readFile('/nope.txt', (err, b) => (err ? reject(err) : resolve(b))))).rejects.toBeTruthy();
+    await expect(new Promise((resolve, reject) =>
+      sftp.readFile('/../etc/passwd', (err, b) => (err ? reject(err) : resolve(b))))).rejects.toBeTruthy();
+  });
+
+  it('STAT 返回大小与目录标记', async () => {
+    fs.writeFileSync(path.join(root, 'a.txt'), 'abc');
+    const st = await new Promise((resolve, reject) =>
+      sftp.stat('/a.txt', (err, st) => (err ? reject(err) : resolve(st))));
+    expect(st.size).toBe(3);
+    const dir = await new Promise((resolve, reject) =>
+      sftp.stat('/', (err, st) => (err ? reject(err) : resolve(st))));
+    expect(dir.isDirectory()).toBe(true);
   });
 });
