@@ -9,6 +9,13 @@ import {
   resolveForCreate,
   ensureRoot,
   SftpFsError,
+  listDir,
+  readFileContent,
+  writeFileContent,
+  mkdirVirtual,
+  removeVirtual,
+  renameVirtual,
+  statVirtual,
 } from '../../src/sftp-fs.js';
 
 let root;
@@ -74,5 +81,72 @@ describe('路径监狱', () => {
     const nested = path.join(root, 'x', 'y');
     const real = await ensureRoot(nested);
     expect(fs.realpathSync(nested)).toBe(real);
+  });
+});
+
+describe('文件系统操作', () => {
+  it('列表：目录优先、按名称排序，中文与空格文件可用', async () => {
+    fs.mkdirSync(path.join(root, '报表'));
+    fs.writeFileSync(path.join(root, '报表', '2026 年.csv'), 'a,b');
+    fs.writeFileSync(path.join(root, '..foo'), 'x');
+    const data = await listDir(root, '/');
+    expect(data.entries.map((e) => e.name)).toEqual(['报表', '..foo']);
+    expect(data.entries[0].type).toBe('dir');
+  });
+
+  it('读写文本与二进制；空文件可读可写', async () => {
+    await writeFileContent(root, '/a.txt', '你好');
+    const text = await readFileContent(root, '/a.txt');
+    expect(text).toMatchObject({ content: '你好', binary: false, size: 6 });
+
+    await writeFileContent(root, '/empty.txt', '');
+    expect((await readFileContent(root, '/empty.txt')).size).toBe(0);
+
+    await writeFileContent(root, '/b.bin', Buffer.from([0, 1, 2]).toString('base64'), { encoding: 'base64' });
+    const bin = await readFileContent(root, '/b.bin', { encoding: 'base64' });
+    expect(bin.binary).toBe(true);
+    expect(Buffer.from(bin.content, 'base64')).toEqual(Buffer.from([0, 1, 2]));
+    const raw = await readFileContent(root, '/b.bin');
+    expect(raw.content).toBe(null);
+  });
+
+  it('写入自动补建父目录，超过上限抛 FILE_TOO_LARGE', async () => {
+    await writeFileContent(root, '/a/b/c.txt', 'x');
+    expect(fs.existsSync(path.join(root, 'a', 'b', 'c.txt'))).toBe(true);
+    await expect(writeFileContent(root, '/big.bin', 'x'.repeat(33), { maxFileBytes: 32 }))
+      .rejects.toThrow(/FILE_TOO_LARGE/);
+  });
+
+  // 同 Task 2：Windows 无开发者模式时创建符号链接需要额外权限，只在 POSIX 上跑
+  it.skipIf(process.platform === 'win32')('拒绝通过软链写入根外文件', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sftp-out-write-'));
+    const target = path.join(outside, 'secret.txt');
+    fs.writeFileSync(target, 's');
+    fs.symlinkSync(target, path.join(root, 'link.txt'));
+    try {
+      await expect(writeFileContent(root, '/link.txt', 'hacked'))
+        .rejects.toThrow(/PERMISSION_DENIED/);
+      expect(fs.readFileSync(target, 'utf8')).toBe('s');
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('mkdir/rename/remove 语义', async () => {
+    await mkdirVirtual(root, '/dir');
+    fs.writeFileSync(path.join(root, 'dir', 'a.txt'), 'x');
+    await renameVirtual(root, '/dir/a.txt', '/dir/b.txt');
+    expect(fs.existsSync(path.join(root, 'dir', 'b.txt'))).toBe(true);
+    await expect(renameVirtual(root, '/dir/b.txt', '/dir/c.txt', { overwrite: false })).resolves.toBeTruthy();
+    await expect(removeVirtual(root, '/dir', { recursive: false })).rejects.toThrow(/DIR_NOT_EMPTY/);
+    await removeVirtual(root, '/dir', { recursive: true });
+    expect(fs.existsSync(path.join(root, 'dir'))).toBe(false);
+  });
+
+  it('statVirtual 返回文件与目录属性', async () => {
+    fs.writeFileSync(path.join(root, 'a.txt'), 'abc');
+    const st = await statVirtual(root, '/a.txt');
+    expect(st).toMatchObject({ isDirectory: false, size: 3 });
+    expect((await statVirtual(root, '/')).isDirectory).toBe(true);
   });
 });
