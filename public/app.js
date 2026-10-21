@@ -21,6 +21,7 @@ import {
 } from "./views/ws-services.js";
 import { initImportWsdlDialog } from "./views/ws-import.js";
 import { initServiceDetail, renderServiceDetail } from "./views/ws-detail.js";
+import { createSftpDetailView } from "./views/sftp-detail.js";
 import { showToast } from "./toast.js";
 import { confirmDialog } from "./confirm-dialog.js";
 import { mergePortOrder } from "./port-order.js";
@@ -121,6 +122,61 @@ const api = {
     const r = await fetch(`/api/ports/${port}/force-start`, { method: "POST" });
     const json = await r.json();
     if (!r.ok) throw new Error(json.error || "强制启动失败");
+    return json;
+  },
+  // SFTP 虚拟目录文件 API
+  async listSftpFiles(port, path = "/") {
+    const r = await fetch(`/api/sftp/${port}/files?path=${encodeURIComponent(path)}`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "加载文件列表失败");
+    return json;
+  },
+  async getSftpFile(port, path, encoding = "utf8") {
+    const r = await fetch(`/api/sftp/${port}/file?path=${encodeURIComponent(path)}&encoding=${encoding}`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "读取文件失败");
+    return json;
+  },
+  async putSftpFile(port, path, content, encoding = "utf8") {
+    const r = await fetch(`/api/sftp/${port}/file`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, content, encoding }),
+    });
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "写入文件失败");
+    return json;
+  },
+  async deleteSftpFile(port, path, recursive = false) {
+    const r = await fetch(`/api/sftp/${port}/file?path=${encodeURIComponent(path)}&recursive=${recursive}`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "删除失败");
+    return json;
+  },
+  async mkdirSftp(port, path) {
+    const r = await fetch(`/api/sftp/${port}/mkdir`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "创建目录失败");
+    return json;
+  },
+  async renameSftp(port, from, to) {
+    const r = await fetch(`/api/sftp/${port}/rename`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ from, to }),
+    });
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "重命名失败");
+    return json;
+  },
+  async getSftpMeta(port) {
+    const r = await fetch(`/api/sftp/${port}/meta`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "加载端口信息失败");
     return json;
   },
   async runtimeStart() {
@@ -944,8 +1000,8 @@ function renderWsPortPage() {
   });
 }
 
-// SFTP 文件浏览器：Task 12 换成本模块实现，本任务只保留骨架挂载点
-const sftpDetail = { render() {} };
+// SFTP 文件浏览器（列表/面包屑/新建/上传/下载/编辑/重命名/删除）
+const sftpDetail = createSftpDetailView({ els, state, api, refreshAll });
 
 // service 视图的渲染由 ws-detail.js 提供
 function renderServicePage() {
@@ -1351,11 +1407,12 @@ async function refreshAll() {
   }
   render();
   if (state.route.view === "home") renderHome();
-  if (state.route.view === "port" || state.route.view === "ws-port" || state.route.view === "capture-port") {
+  if (state.route.view === "port" || state.route.view === "ws-port" || state.route.view === "capture-port" || state.route.view === "sftp-port") {
     renderPortHeader(state, els);
   }
   if (state.route.view === "ws-port") renderWsPortPage();
   if (state.route.view === "service") renderServicePage();
+  if (state.route.view === "sftp-port") sftpDetail.render();
 }
 
 async function loadAll() {
