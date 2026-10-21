@@ -275,37 +275,22 @@ function handleSftp(sftp, ctx) {
 
   sftp.on('OPEN', async (reqid, filename, flags) => {
     const startedAt = Date.now();
-    const intent = flags & F.WRITE ? 'upload' : 'download';
+    // Task 5 只读：写意图一律拒绝（Task 6 再开放），避免半成品 OPEN(TRUNC) 截断/创建文件
+    if (flags & (F.WRITE | F.APPEND | F.CREAT | F.TRUNC | F.EXCL)) {
+      return sftp.status(reqid, S.OP_UNSUPPORTED);
+    }
     try {
       const vpath = normalizeVirtualPath(filename);
-      const isRead = !!(flags & F.READ);
-      const isWrite = !!(flags & F.WRITE);
-      let openFlags = isRead && isWrite ? fsSync.constants.O_RDWR
-        : isWrite ? fsSync.constants.O_WRONLY : fsSync.constants.O_RDONLY;
-      if (flags & F.APPEND) openFlags |= fsSync.constants.O_APPEND;
-      let absolute;
-      if (flags & F.CREAT) {
-        const r = await resolveForCreate(rootDir, vpath, { createParents: false });
-        absolute = r.absolute;
-        openFlags |= fsSync.constants.O_CREAT;
-        if (flags & F.TRUNC) openFlags |= fsSync.constants.O_TRUNC;
-        if (flags & F.EXCL) openFlags |= fsSync.constants.O_EXCL;
-      } else {
-        const r = await resolveExisting(rootDir, vpath);
-        absolute = r.real;
-        if (flags & F.TRUNC) openFlags |= fsSync.constants.O_TRUNC;
-      }
-      const st = await fs.stat(absolute).catch(() => null);
+      const r = await resolveExisting(rootDir, vpath);
+      const st = await fs.stat(r.real).catch(() => null);
       if (st?.isDirectory()) throw new SftpFsError('TYPE_MISMATCH', 'is a directory');
-      const ls = await fs.lstat(absolute).catch(() => null);
-      if (ls?.isSymbolicLink()) throw new SftpFsError('PERMISSION_DENIED', 'symbolic links are not supported');
-      const fh = await fs.open(absolute, openFlags, 0o644);
+      const fh = await fs.open(r.real, fsSync.constants.O_RDONLY);
       sftp.handle(reqid, alloc({
-        kind: 'file', fh, path: vpath, intent, startedAt,
-        bytesRead: 0, bytesWritten: 0, append: !!(flags & F.APPEND), limitHit: false,
+        kind: 'file', fh, path: vpath, intent: 'download', startedAt,
+        bytesRead: 0, bytesWritten: 0, append: false, limitHit: false,
       }));
     } catch (e) {
-      logOp(intent, filename, 'error', startedAt, { code: e.code || 'FAILURE' });
+      logOp('download', filename, 'error', startedAt, { code: e.code || 'FAILURE' });
       replyError(reqid, e);
     }
   });

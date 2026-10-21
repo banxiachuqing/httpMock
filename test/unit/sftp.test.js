@@ -222,4 +222,14 @@ describe('SFTP 只读操作', () => {
       sftp.stat('/', (err, st) => (err ? reject(err) : resolve(st))));
     expect(dir.isDirectory()).toBe(true);
   });
+
+  it('写打开在 Task 5 阶段被拒绝，且不创建/截断文件', async () => {
+    fs.writeFileSync(path.join(root, 'keep.txt'), 'original');
+    await expect(new Promise((resolve, reject) =>
+      sftp.open('/keep.txt', 'w', (err, handle) => (err ? reject(err) : resolve(handle))))).rejects.toBeTruthy();
+    await expect(new Promise((resolve, reject) =>
+      sftp.open('/new.txt', 'w', (err, handle) => (err ? reject(err) : resolve(handle))))).rejects.toBeTruthy();
+    expect(fs.readFileSync(path.join(root, 'keep.txt'), 'utf8')).toBe('original');
+    expect(fs.existsSync(path.join(root, 'new.txt'))).toBe(false);
+  });
 });
