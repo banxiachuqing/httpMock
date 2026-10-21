@@ -154,6 +154,9 @@ writeFileSync('./launcher.js', launcher);
 const result = await Bun.build({
   entrypoints: ['./launcher.js'],
   compile: { target, outfile },
+  // ssh2 的 cpu-features 是可选原生加速模块（ssh2 内部 try/catch 回退纯 JS）。
+  // 交叉编译无法使用宿主平台 .node，且安装环境不保证构建原生绑定，故排除出打包。
+  external: ['cpu-features'],
   plugins: [{
     name: 'text-loader',
     setup(build) {
