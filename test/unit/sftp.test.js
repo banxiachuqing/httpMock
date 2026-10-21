@@ -132,7 +132,7 @@ describe('createSftpServer 认证与会话', () => {
   });
 
   it('跳过 ssh2 生成的畸形 ed25519 密钥并重试', () => {
-    const real = utils.generateKeyPairSync('ed25519');
+    const real = { private: generateValidHostKey() };
     let calls = 0;
     const fake = () => {
       calls += 1;
