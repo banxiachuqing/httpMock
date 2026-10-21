@@ -1,5 +1,6 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { resolve } from './expression-resolver.js';
 import {
   detectSoapVersion,
@@ -11,6 +12,7 @@ import {
 } from './soap-router.js';
 import { buildSkeletonWsdl, rewriteAddress } from './wsdl.js';
 import { createTcpCaptureServer, createUdpCaptureSocket } from './capture.js';
+import { createSftpServer } from './sftp.js';
 import { parseSyslog } from './syslog.js';
 import {
   isPattern,
@@ -225,6 +227,20 @@ export class MockEngine {  /**
           });
           record = { kind: 'udp', socket };
           await bindOrFail(socket, port, this.bindHost);
+        } else if (type === 'sftp') {
+          const sftp = portEntity.sftp || {};
+          if (!sftp.rootDir || !/^[A-Za-z0-9._-]+$/.test(sftp.rootDir) || sftp.rootDir === 'host_key') {
+            throw Object.assign(new Error('sftp rootDir invalid'), { code: 'INVALID_CONFIG' });
+          }
+          const rec = createSftpServer({
+            port,
+            rootDir: path.join(this.configStore.storagePath, 'sftp', sftp.rootDir),
+            auth: { username: sftp.username, password: sftp.password },
+            hostKeyPath: path.join(this.configStore.storagePath, 'sftp', 'host_key'),
+            logBuffer: this.logBuffer,
+          });
+          record = { kind: 'sftp', ...rec };
+          await listenOrFail(record.server, port, this.bindHost);
         } else {
           const handler = type === 'ws'
             ? createWsHandler({ port, services: services.filter((s) => s.port === port), logBuffer: this.logBuffer, getMax })
@@ -253,6 +269,9 @@ export class MockEngine {  /**
           for (const s of record.sockets || []) try { s.destroy(); } catch {}
         } else if (record?.kind === 'udp') {
           try { record.socket.close(); } catch {}
+        } else if (record?.kind === 'sftp') {
+          try { record.server.close(); } catch {}
+          for (const c of record.sessions || []) { try { c.end(); } catch {} }
         } else if (record?.kind === 'http') {
           try { record.server.close(); } catch {}
         }
@@ -279,6 +298,11 @@ export class MockEngine {  /**
         promises.push(new Promise((resolve) => {
           entry.server.close(() => resolve());
           for (const s of entry.sockets) { try { s.destroy(); } catch {} }
+        }));
+      } else if (entry.kind === 'sftp') {
+        promises.push(new Promise((resolve) => {
+          entry.server.close(() => resolve());
+          for (const c of entry.sessions) { try { c.end(); } catch {} }
         }));
       } else {
         promises.push(new Promise((resolve) => {
