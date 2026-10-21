@@ -73,7 +73,7 @@ describe('MCP stdio 端到端（MOCK_MCP_URL 直连已运行 server）', () => {
       const list = await mcp.request('tools/list', {});
       const names = list.result.tools.map((t) => t.name);
       expect(names).toContain('create_endpoint');
-      expect(names.length).toBe(17);
+      expect(names.length).toBe(21);
 
       // 3. tools/call 创建端点（MCP → REST → ConfigStore）
       const created = await mcp.request('tools/call', {
