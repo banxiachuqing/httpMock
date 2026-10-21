@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { Client } from 'ssh2';
-import { createSftpServer } from '../../src/sftp.js';
+import ssh2 from 'ssh2';
+const { Client, utils } = ssh2;
+import { createSftpServer, generateValidHostKey } from '../../src/sftp.js';
 
 let root, hostKeyPath, logs, server, sessions;
 
@@ -128,5 +129,24 @@ describe('createSftpServer 认证与会话', () => {
     const again = await connect(s.port, 'mock', 'mock');
     again.end();
     expect(logs.some((e) => e.event === 'session_rejected' || /client error/.test(e.message || ''))).toBe(true);
+  });
+
+  it('跳过 ssh2 生成的畸形 ed25519 密钥并重试', () => {
+    const real = utils.generateKeyPairSync('ed25519');
+    let calls = 0;
+    const fake = () => {
+      calls += 1;
+      if (calls === 1) {
+        return { private: '-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----' };
+      }
+      return real;
+    };
+    const key = generateValidHostKey(fake);
+    expect(calls).toBe(2);
+    expect(utils.parseKey(key)).not.toBeInstanceOf(Error);
+  });
+
+  it('连续畸形密钥超过重试上限时抛错', () => {
+    expect(() => generateValidHostKey(() => ({ private: 'broken' }))).toThrow(/valid ed25519/);
   });
 });

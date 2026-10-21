@@ -36,6 +36,16 @@ function remoteOf(client) {
   return sock?.remotePort ? `${addr}:${sock.remotePort}` : String(addr);
 }
 
+// ssh2 1.17 的 ed25519 keygen 有约 1/256 概率产出畸形密钥（DER 前导 0x00 被剥离）；
+// 生成后必须用 parseKey 校验并重试，否则 new Server 会抛 "Malformed OpenSSH private key"
+export function generateValidHostKey(generate = utils.generateKeyPairSync) {
+  for (let i = 0; i < 8; i++) {
+    const { private: privateKey } = generate('ed25519');
+    if (!(utils.parseKey(privateKey) instanceof Error)) return privateKey;
+  }
+  throw new Error('failed to generate a valid ed25519 host key');
+}
+
 function loadOrCreateHostKeySync(hostKeyPath, logBuffer) {
   try {
     const key = fsSync.readFileSync(hostKeyPath, 'utf8');
@@ -47,7 +57,7 @@ function loadOrCreateHostKeySync(hostKeyPath, logBuffer) {
       pushLog(logBuffer, { level: 'warn', source: 'sftp', message: `host key 无效，已重新生成: ${e.message}` });
     }
   }
-  const { private: privateKey } = utils.generateKeyPairSync('ed25519');
+  const privateKey = generateValidHostKey();
   fsSync.mkdirSync(path.dirname(hostKeyPath), { recursive: true });
   fsSync.writeFileSync(hostKeyPath, privateKey, { mode: 0o600 });
   // writeFileSync 的 mode 仅在创建文件时生效；损坏场景下原文件已存在，会沿用旧权限，故强制收紧。
