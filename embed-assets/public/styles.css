@@ -1131,6 +1131,13 @@ body.resizing {
   color: var(--text-tertiary);
 }
 .logs-count { font-size: 11px; color: var(--text-tertiary); }
+/* 日志页协议过滤下拉：覆盖 .input 的 width:100%，在头部保持紧凑 */
+.logs-header-right .input-xs {
+  width: auto;
+  height: 26px;
+  padding: 0 var(--s-2);
+  font-size: 11.5px;
+}
 
 .toggle {
   display: flex;
@@ -1898,6 +1905,10 @@ dialog.log-detail::backdrop {
   gap: var(--s-3);
 }
 
+/* 卡片开关：勾选框是绝对定位伪元素，label 内容为空导致高度为 0（自动化判为不可见），
+   给开关一个显式尺寸，使可点击区域与可见方框一致 */
+.port-card-toggle .toggle-label { min-height: 12px; }
+
 .port-card-number {
   font-size: 22px;
   font-weight: 700;
@@ -2157,6 +2168,7 @@ body[data-view='ws-port'] {
 .port-type-badge[data-type='tcp'] { color: var(--cyan); }
 .port-type-badge[data-type='udp'] { color: #b48ce8; }
 .port-type-badge[data-type='syslog'] { color: #f08cb4; }
+.port-type-badge[data-type='sftp'] { color: #3fbfa8; }
 
 /* 通配端点徽标（spec 2026-08-27 §5）：path 含 * 的端点在列表里标识 */
 .wildcard-badge {
@@ -2433,3 +2445,45 @@ body[data-view='capture-port'] {
   border-top: 1px solid var(--border-soft);
   background: var(--bg-deep);
 }
+
+/* ============================================================
+   SFTP 端口详情（文件浏览骨架，spec 2026-10-21）
+   ============================================================ */
+/* topbar / 端口页头 / 文件浏览区 / 日志 */
+body[data-view='sftp-port'] {
+  grid-template-rows: 56px auto 1fr var(--logs-h, 260px);
+  grid-template-columns: 1fr;
+  grid-template-areas:
+    "topbar"
+    "porthdr"
+    "editor"
+    "logs";
+}
+
+.sftp-view {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  min-height: 320px;
+}
+.sftp-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sftp-breadcrumb { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 200px; }
+.sftp-crumb { background: none; border: none; color: var(--cyan); cursor: pointer; font: inherit; padding: 2px 4px; }
+.sftp-crumb:hover { text-decoration: underline; }
+.sftp-crumb-sep { opacity: 0.4; }
+.sftp-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.sftp-path-hint { font-size: 12px; opacity: 0.6; }
+.sftp-list { display: flex; flex-direction: column; gap: 2px; overflow: auto; max-height: 52vh; flex: 1; min-height: 120px; }
+.sftp-row { display: grid; grid-template-columns: 1fr 90px 170px auto; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; }
+.sftp-row:hover { background: rgba(255, 255, 255, 0.04); }
+.sftp-row-up { display: block; text-align: left; background: none; border: none; color: var(--cyan); cursor: pointer; }
+.sftp-name { background: none; border: none; color: inherit; text-align: left; cursor: pointer; font: inherit; padding: 0; }
+.sftp-size, .sftp-mtime { font-size: 12px; opacity: 0.7; }
+.sftp-row-actions { display: flex; gap: 4px; justify-content: flex-end; }
+.sftp-empty { padding: 24px; text-align: center; opacity: 0.5; }
+.sftp-file-text { width: 100%; min-height: 42vh; resize: vertical; }

@@ -21,6 +21,7 @@ import {
 } from "./views/ws-services.js";
 import { initImportWsdlDialog } from "./views/ws-import.js";
 import { initServiceDetail, renderServiceDetail } from "./views/ws-detail.js";
+import { createSftpDetailView } from "./views/sftp-detail.js";
 import { showToast } from "./toast.js";
 import { confirmDialog } from "./confirm-dialog.js";
 import { mergePortOrder } from "./port-order.js";
@@ -86,15 +87,17 @@ const api = {
   async listPorts() {
     return (await fetch("/api/ports")).json();
   },
-  async createPort(port, type = "http", name = "") {
+  async createPort(port, type = "http", name = "", sftp) {
+    const body = { port, type, name };
+    if (sftp) body.sftp = sftp;
     const r = await fetch("/api/ports", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ port, type, name }),
+      body: JSON.stringify(body),
     });
-    const body = await r.json();
-    if (!r.ok) throw new Error(body.error || "创建端口失败");
-    return body;
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "创建端口失败");
+    return json;
   },
   async updatePort(port, body) {
     const r = await fetch(`/api/ports/${port}`, {
@@ -119,6 +122,61 @@ const api = {
     const r = await fetch(`/api/ports/${port}/force-start`, { method: "POST" });
     const json = await r.json();
     if (!r.ok) throw new Error(json.error || "强制启动失败");
+    return json;
+  },
+  // SFTP 虚拟目录文件 API
+  async listSftpFiles(port, path = "/") {
+    const r = await fetch(`/api/sftp/${port}/files?path=${encodeURIComponent(path)}`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "加载文件列表失败");
+    return json;
+  },
+  async getSftpFile(port, path, encoding = "utf8") {
+    const r = await fetch(`/api/sftp/${port}/file?path=${encodeURIComponent(path)}&encoding=${encoding}`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "读取文件失败");
+    return json;
+  },
+  async putSftpFile(port, path, content, encoding = "utf8") {
+    const r = await fetch(`/api/sftp/${port}/file`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, content, encoding }),
+    });
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "写入文件失败");
+    return json;
+  },
+  async deleteSftpFile(port, path, recursive = false) {
+    const r = await fetch(`/api/sftp/${port}/file?path=${encodeURIComponent(path)}&recursive=${recursive}`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "删除失败");
+    return json;
+  },
+  async mkdirSftp(port, path) {
+    const r = await fetch(`/api/sftp/${port}/mkdir`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "创建目录失败");
+    return json;
+  },
+  async renameSftp(port, from, to) {
+    const r = await fetch(`/api/sftp/${port}/rename`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ from, to }),
+    });
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "重命名失败");
+    return json;
+  },
+  async getSftpMeta(port) {
+    const r = await fetch(`/api/sftp/${port}/meta`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "加载端口信息失败");
     return json;
   },
   async runtimeStart() {
@@ -246,6 +304,7 @@ const state = {
   runtime: "stopped",
   runtimeStatus: {}, // port -> { state, reason? }
   logs: [],
+  logProtocolFilter: "all",
   autoScroll: true,
   route: { view: "home" },
 };
@@ -280,6 +339,7 @@ const els = {
   charCount: $("#charCount"),
   logsBody: $("#logsBody"),
   logsCount: $("#logsCount"),
+  logProtocolFilter: $("#logProtocolFilter"),
   logsStatus: $("#logsStatus"),
   autoScrollToggle: $("#autoScrollToggle"),
   clearLogsBtn: $("#clearLogsBtn"),
@@ -350,6 +410,42 @@ const els = {
   newPortNumber: $("#newPortNumber"),
   newPortName: $("#newPortName"),
   newPortError: $("#newPortError"),
+  // SFTP 端口：新建弹窗凭据字段 + 详情页骨架 / 弹窗
+  viewSftpPort: $("#viewSftpPort"),
+  newPortSftpFields: $("#newPortSftpFields"),
+  newPortSftpUser: $("#newPortSftpUser"),
+  newPortSftpPass: $("#newPortSftpPass"),
+  sftpBreadcrumb: $("#sftpBreadcrumb"),
+  sftpRootPath: $("#sftpRootPath"),
+  sftpAuthWarning: $("#sftpAuthWarning"),
+  sftpList: $("#sftpList"),
+  sftpNewFile: $("#sftpNewFile"),
+  sftpNewDir: $("#sftpNewDir"),
+  sftpUploadInput: $("#sftpUploadInput"),
+  sftpRefresh: $("#sftpRefresh"),
+  sftpAuthOpen: $("#sftpAuthOpen"),
+  sftpDeletePort: $("#sftpDeletePort"),
+  sftpAuthUser: $("#sftpAuthUser"),
+  sftpAuthPass: $("#sftpAuthPass"),
+  sftpAuthShow: $("#sftpAuthShow"),
+  sftpAuthError: $("#sftpAuthError"),
+  sftpAuthSave: $("#sftpAuthSave"),
+  sftpAuthCancel: $("#sftpAuthCancel"),
+  sftpAuthModal: $("#sftpAuthModal"),
+  sftpFileModal: $("#sftpFileModal"),
+  sftpFileTitle: $("#sftpFileTitle"),
+  sftpFileText: $("#sftpFileText"),
+  sftpFileBinaryHint: $("#sftpFileBinaryHint"),
+  sftpFileError: $("#sftpFileError"),
+  sftpFileSave: $("#sftpFileSave"),
+  sftpFileCancel: $("#sftpFileCancel"),
+  sftpPromptModal: $("#sftpPromptModal"),
+  sftpPromptTitle: $("#sftpPromptTitle"),
+  sftpPromptLabel: $("#sftpPromptLabel"),
+  sftpPromptInput: $("#sftpPromptInput"),
+  sftpPromptError: $("#sftpPromptError"),
+  sftpPromptConfirm: $("#sftpPromptConfirm"),
+  sftpPromptCancel: $("#sftpPromptCancel"),
   editPortModal: $("#editPortModal"),
   editPortBackdrop: $("#editPortBackdrop"),
   editPortClose: $("#editPortClose"),
@@ -807,6 +903,7 @@ function effectiveView(route) {
     return svc ? "service" : "not-found";
   }
   if (portEntity.type === "ws") return "ws-port";
+  if (portEntity.type === "sftp") return "sftp-port";
   if (portEntity.type === "tcp" || portEntity.type === "udp" || portEntity.type === "syslog") return "capture-port";
   return "port";
 }
@@ -848,7 +945,8 @@ async function applyRoute(route) {
   document.body.dataset.view = ev === "not-found" ? "port" : ev;
   els.viewHome.hidden = ev !== "home";
   els.viewWsPort.hidden = ev !== "ws-port";
-  els.portHeader.hidden = !(ev === "port" || ev === "ws-port" || ev === "capture-port");
+  els.viewSftpPort.hidden = ev !== "sftp-port";
+  els.portHeader.hidden = !(ev === "port" || ev === "ws-port" || ev === "capture-port" || ev === "sftp-port");
   els.serviceHeader.hidden = ev !== "service";
   els.portNotFound.hidden = ev !== "not-found";
   els.sidebarPanel.hidden = ev !== "port";
@@ -858,7 +956,7 @@ async function applyRoute(route) {
   els.logsPanel.hidden = ev === "home";
 
   if (ev === "home") renderHome();
-  if (ev === "port" || ev === "ws-port" || ev === "capture-port") renderPortHeader(state, els);
+  if (ev === "port" || ev === "ws-port" || ev === "capture-port" || ev === "sftp-port") renderPortHeader(state, els);
   if (ev === "port") {
     // CodeMirror 在 hidden 容器里挂载过，显示后需要重新测量
     getEditorView()?.requestMeasure();
@@ -883,6 +981,10 @@ async function applyRoute(route) {
   if (ev === "capture-port") {
     renderLogsInitial();
   }
+  if (ev === "sftp-port") {
+    sftpDetail.render();
+    renderLogsInitial();
+  }
   if (ev === "service") {
     renderServicePage();
     renderLogsInitial();
@@ -900,13 +1002,21 @@ function renderWsPortPage() {
   });
 }
 
+// SFTP 文件浏览器（列表/面包屑/新建/上传/下载/编辑/重命名/删除）
+const sftpDetail = createSftpDetailView({ els, state, api, refreshAll });
+
 // service 视图的渲染由 ws-detail.js 提供
 function renderServicePage() {
   renderServiceDetail();
 }
 
 function renderLogEntry(entry) {
-  if (entry.protocol === "tcp" || entry.protocol === "udp" || entry.protocol === "syslog") {
+  if (
+    entry.protocol === "tcp" ||
+    entry.protocol === "udp" ||
+    entry.protocol === "syslog" ||
+    entry.protocol === "sftp"
+  ) {
     return renderCaptureLogEntry(entry);
   }
   // 引擎/解析器告警等无请求条目（无 method/protocol，如 bind 失败、表达式解析失败）：
@@ -996,10 +1106,15 @@ function renderCaptureLogEntry(entry) {
   });
   const remoteIp = (entry.remote || "").replace(/:\d+$/, "");
   const isSyslog = entry.protocol === "syslog";
+  const isSftp = entry.protocol === "sftp";
   const sys = isSyslog ? entry.syslog : null;
-  // 状态列：syslog 解析成功 → severity 徽标；syslog 解析失败 → 灰色 "unparsed" 徽标（spec §8）；
+  // 状态列：sftp → 失败(错误码) 或字节数；syslog 解析成功 → severity 徽标；syslog 解析失败 → 灰色 "unparsed" 徽标（spec §8）；
   // 其他抓包协议 → formatBytes；连接事件 → —
-  const statusHtml = sys
+  const statusHtml = isSftp
+    ? entry.status === "error"
+      ? `失败${entry.code ? ` (${entry.code})` : ""}`
+      : formatBytes(entry.bytes) || "—"
+    : sys
     ? `<span class="severity-badge" data-level="${syslogSeverityLevel(sys.severity)}">${SYSLOG_SEVERITY_NAMES[sys.severity] || "unparsed"}</span>`
     : isSyslog
     ? `<span class="severity-badge" data-level="debug">unparsed</span>`
@@ -1014,15 +1129,21 @@ function renderCaptureLogEntry(entry) {
     <span class="log-ip mono"></span>
     <span class="log-result"></span>
   `;
-  // Syslog 结构化：hostname · message 摘要；fallback 同其他抓包 → remote
+  // Sftp：路径列显示虚拟路径，重命名显示 old → new；Syslog 结构化：hostname · message 摘要；fallback 同其他抓包 → remote
   const pathEl = row.querySelector(".log-path");
-  if (sys?.hostname) {
+  if (isSftp) {
+    pathEl.textContent = entry.event === "rename"
+      ? `${entry.path || ""} → ${entry.toPath || ""}`
+      : `${entry.path || "—"}`;
+  } else if (sys?.hostname) {
     pathEl.textContent = `${sys.hostname} · ${syslogMessagePreview(sys.message)}`;
   } else {
     pathEl.textContent = entry.remote || "—";
   }
-  row.querySelector(".log-ip").textContent = remoteIp || "—";
-  row.querySelector(".log-result").textContent = entry.event
+  row.querySelector(".log-ip").textContent = isSftp ? entry.remote || "—" : remoteIp || "—";
+  row.querySelector(".log-result").textContent = isSftp
+    ? ({ auth: "登录", auth_failed: "登录失败", upload: "上传", download: "下载", mkdir: "建目录", rmdir: "删目录", remove: "删除", rename: "重命名" }[entry.event] || "SFTP")
+    : entry.event
     ? entry.event === "connect"
       ? "连接建立"
       : "连接断开"
@@ -1042,7 +1163,49 @@ function closeLogDetail() {
   if (els.logDetail.open) els.logDetail.close();
 }
 
+// SFTP 条目详情：协议固定显示 SFTP；meta 展示用户/事件/虚拟路径/字节数/耗时/错误码，
+// 并隐藏 HTTP 专用区块（复用同一个详情弹窗）
+function renderSftpLogDetail(entry) {
+  els.logDetailMethod.textContent = "SFTP";
+  els.logDetailMethod.dataset.method = "";
+  els.logDetailPath.textContent = entry.event === "rename"
+    ? `${entry.path || ""} → ${entry.toPath || ""}`
+    : entry.path || "—";
+  els.logDetailStatus.dataset.range = "";
+  els.logDetailStatus.textContent = entry.status === "error"
+    ? `失败${entry.code ? ` (${entry.code})` : ""}`
+    : formatBytes(entry.bytes) || "—";
+  const rows = [
+    ["时间", new Date(entry.timestamp).toLocaleString("zh-CN", { hour12: false })],
+    ["端口", String(entry.port)],
+    ["远端", entry.remote || "—"],
+    ["用户", entry.username || "—"],
+    ["事件", ({ auth: "登录", auth_failed: "登录失败", upload: "上传", download: "下载", mkdir: "建目录", rmdir: "删目录", remove: "删除", rename: "重命名" }[entry.event] || entry.event || "—")],
+    ["路径", entry.path || "—"],
+  ];
+  if (entry.toPath) rows.push(["目标路径", entry.toPath]);
+  if (entry.bytes !== undefined) rows.push(["字节数", `${entry.bytes} B`]);
+  if (entry.durationMs !== undefined) rows.push(["耗时", `${entry.durationMs} ms`]);
+  if (entry.code) rows.push(["错误码", entry.code]);
+  els.logDetailMeta.innerHTML = "";
+  for (const [k, v] of rows) {
+    const dt = document.createElement("dt");
+    dt.textContent = k;
+    const dd = document.createElement("dd");
+    dd.textContent = v;
+    els.logDetailMeta.append(dt, dd);
+  }
+  els.logDetailQuerySection.hidden = true;
+  els.logDetailHeadersSection.hidden = true;
+  els.logDetailBodySection.hidden = true;
+  els.logDetailCaptureSection.hidden = true;
+}
+
 function renderLogDetail(entry) {
+  if (entry.protocol === "sftp") {
+    renderSftpLogDetail(entry);
+    return;
+  }
   if (entry.protocol === "tcp" || entry.protocol === "udp" || entry.protocol === "syslog") {
     renderCaptureLogDetail(entry);
     return;
@@ -1242,10 +1405,12 @@ function renderCaptureLogDetail(entry) {
 }
 
 function visibleLogs() {
-  if (state.route.view !== "home") {
-    return state.logs.filter((e) => e.port === state.route.port);
+  let list = state.logs;
+  if (state.route.view !== "home") list = list.filter((e) => e.port === state.route.port);
+  if (state.logProtocolFilter !== "all") {
+    list = list.filter((e) => (e.protocol || "http") === state.logProtocolFilter);
   }
-  return state.logs;
+  return list;
 }
 
 function updateLogsCount() {
@@ -1277,7 +1442,9 @@ function appendLog(entry) {
   state.logs.push(entry);
   if (state.logs.length > 500) state.logs.splice(0, state.logs.length - 500);
   const isPortView = state.route.view !== "home";
-  const matches = !isPortView || entry.port === state.route.port;
+  const matchesProtocol = state.logProtocolFilter === "all"
+    || (entry.protocol || "http") === state.logProtocolFilter;
+  const matches = (!isPortView || entry.port === state.route.port) && matchesProtocol;
   if (matches) {
     // Remove the empty-state placeholder if it's still there so the new entry
     // appears at the top of the log list rather than below a 200px-tall gap.
@@ -1304,11 +1471,12 @@ async function refreshAll() {
   }
   render();
   if (state.route.view === "home") renderHome();
-  if (state.route.view === "port" || state.route.view === "ws-port" || state.route.view === "capture-port") {
+  if (state.route.view === "port" || state.route.view === "ws-port" || state.route.view === "capture-port" || state.route.view === "sftp-port") {
     renderPortHeader(state, els);
   }
   if (state.route.view === "ws-port") renderWsPortPage();
   if (state.route.view === "service") renderServicePage();
+  if (state.route.view === "sftp-port") sftpDetail.render();
 }
 
 async function loadAll() {
@@ -1667,6 +1835,10 @@ els.clearLogsBtn.addEventListener("click", async () => {
 });
 els.autoScrollToggle.addEventListener("change", (e) => {
   state.autoScroll = e.target.checked;
+});
+els.logProtocolFilter.addEventListener("change", () => {
+  state.logProtocolFilter = els.logProtocolFilter.value;
+  renderLogsInitial();
 });
 els.settingsBtn.addEventListener("click", openSettings);
 els.settingsBackdrop.addEventListener("click", closeSettings);

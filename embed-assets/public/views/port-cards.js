@@ -22,6 +22,12 @@ function latestLogByPort(logs) {
 }
 
 function endpointLabel(entry, endpoints) {
+  // SFTP 事件预览必须先于通用 protocol 分支：sftp 条目也带 event（auth/upload/...），
+  // 否则会被下面的 connect/disconnect 分支提前命中
+  if (entry.protocol === 'sftp') {
+    const label = { auth: '认证', auth_failed: '认证失败', upload: '上传', download: '下载', mkdir: '建目录', rmdir: '删目录', remove: '删除', rename: '重命名' }[entry.event] || 'SFTP';
+    return `${label} · ${entry.path || ''}`;
+  }
   if (entry.protocol) {
     if (entry.event) return entry.event === 'connect' ? '连接建立' : '连接断开';
     // Syslog 解析成功时显示 severity 名 · hostname；未解析（raw）走通用形式
@@ -40,6 +46,7 @@ function endpointLabel(entry, endpoints) {
 
 function buildCard(p, state, lastEntry, api, { onEdit, onDelete } = {}) {
   const isWs = p.type === 'ws';
+  const isSftp = p.type === 'sftp';
   const isCapture = p.type === 'tcp' || p.type === 'udp' || p.type === 'syslog';
   const type = p.type || 'http';
   const card = document.createElement('article');
@@ -135,7 +142,10 @@ function buildCard(p, state, lastEntry, api, { onEdit, onDelete } = {}) {
   const epRow = document.createElement('div');
   const epDt = document.createElement('dt');
   const epDd = document.createElement('dd');
-  if (isCapture) {
+  if (isSftp) {
+    epDt.textContent = '类型';
+    epDd.textContent = 'SFTP 文件服务';
+  } else if (isCapture) {
     epDt.textContent = '类型';
     epDd.textContent = type === 'syslog' ? 'Syslog 接收' : `${type.toUpperCase()} 抓包`;
   } else if (isWs) {
@@ -219,14 +229,17 @@ export function nextFreePort(ports, start = 8080) {
 }
 
 export function initNewPortDialog({ els, state, api }) {
-  // Syslog 端口默认预填 514；其他类型按 nextFreePort 从 8080 起（spec 2026-08-22 §8）
+  // Syslog 端口默认预填 514、SFTP 预填 2222；其他类型按 nextFreePort 从 8080 起（spec 2026-08-22 §8）
   const suggestedPort = (type) =>
-    String(nextFreePort(state.ports, type === 'syslog' ? 514 : 8080));
+    String(nextFreePort(state.ports, type === 'syslog' ? 514 : type === 'sftp' ? 2222 : 8080));
 
   const open = () => {
     els.newPortModal.querySelector('#newPortType').value = 'http';
     els.newPortName.value = '';
     els.newPortNumber.value = String(nextFreePort(state.ports));
+    els.newPortSftpUser.value = 'mock';
+    els.newPortSftpPass.value = 'mock';
+    els.newPortSftpFields.hidden = true;
     els.newPortError.hidden = true;
     els.newPortModal.hidden = false;
     els.newPortNumber.focus();
@@ -248,9 +261,19 @@ export function initNewPortDialog({ els, state, api }) {
       return fail(`端口 ${port} 已存在`);
     }
     const type = els.newPortModal.querySelector('#newPortType').value || 'http';
+    let sftp;
+    if (type === 'sftp') {
+      const username = els.newPortSftpUser.value.trim();
+      const password = els.newPortSftpPass.value;
+      if (!username) return fail('SFTP 用户名不能为空');
+      if (username.length > 64) return fail('SFTP 用户名最多 64 字符');
+      if (!password) return fail('SFTP 密码不能为空');
+      if (password.length > 128) return fail('SFTP 密码最多 128 字符');
+      sftp = { username, password };
+    }
     try {
       // 名称选填：传去除空白后的值，空串由服务端按类型生成默认名
-      await api.createPort(port, type, els.newPortName.value.trim());
+      await api.createPort(port, type, els.newPortName.value.trim(), sftp);
       state.ports = await api.listPorts();
       close();
       navigate(`#/port/${port}`);
@@ -278,6 +301,7 @@ export function initNewPortDialog({ els, state, api }) {
     if (els.newPortNumber.dataset.userEdited !== '1') {
       els.newPortNumber.value = suggestedPort(e.target.value);
     }
+    els.newPortSftpFields.hidden = e.target.value !== 'sftp';
     els.newPortError.hidden = true;
   });
 
