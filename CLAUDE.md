@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 10. **遵循代码库的约定，即使不同意** — 一致性 > 个人偏好；认为有害时明确提出。
 11. **大声失败** — 任何步骤被静默跳过，"已完成"就是错的；任何测试被跳过，"测试通过"就是错的。
 
-> E2E 测试默认以无头（headless）模式运行 — `playwright.config.js` 已固定 `headless: true`（2026-08-17 起）；需要前台观察时设 `MOCK_E2E_HEADED=1`（此时自动启用 slowMo: 50）。
+> 浏览器功能验证使用 **ego-browser**（Playwright E2E 脚本已于 2026-10-21 全部移除，项目不再维护 E2E 测试）。
 
 ---
 
@@ -28,7 +28,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **`mock-tools`（曾用名 mock-server-webui / Mock//Server，2026-08 正式更名）** — 本地 HTTP mock 服务，配 WebUI。零构建、原生 ESM + import map，单文件 Bun 可执行可打包。详细设计见 `docs/superpowers/specs/2026-06-08-mock-server-webui-design.md`。
 
-**栈**：Node ≥18 · 纯 JavaScript（无 TS）· Express 4 · 原生 `node:http`（mock 引擎）· CodeMirror 6（ESM via importmap）· SSE · vitest + supertest（单元/集成）· Playwright headless（E2E，`MOCK_E2E_HEADED=1` 可切前台）· Bun（打包）。
+**栈**：Node ≥18 · 纯 JavaScript（无 TS）· Express 4 · 原生 `node:http`（mock 引擎）· CodeMirror 6（ESM via importmap）· SSE · vitest + supertest（单元/集成）· ego-browser（浏览器功能验证）· Bun（打包）。
 
 ---
 
@@ -39,7 +39,6 @@ pnpm install              # 安装依赖
 pnpm start                # 启动（默认端口 5050，自动开浏览器）
 pnpm test                 # 跑单元 + 集成（vitest run）
 pnpm test:watch           # vitest watch 模式
-pnpm test:e2e             # Playwright headless（无头默认；MOCK_E2E_HEADED=1 转前台）
 pnpm format               # Prettier write
 
 # 发版（软件内版本号 = git tag 版本号，二者自动一致）
@@ -74,7 +73,7 @@ pnpm sidecar:prepare        # 只重建 src-tauri/binaries/ 下的 sidecar
 
 **因此：git 发版 = 打 tag，软件版本自动跟随，不需要手改任何文件。** 流程：`npm version <版本> -m "release: v<版本>"`（一键同步 package.json + commit + tag）→ `git push --tags` → `bun build.mjs`。
 
-**单测 / 集成 / E2E**：
+**单测 / 集成**：
 ```bash
 # 跑单个测试文件
 pnpm vitest run test/unit/config-store.test.js
@@ -82,9 +81,6 @@ pnpm vitest run test/integration/api-logs.test.js
 
 # 按名字过滤
 pnpm vitest run -t "checkUniqueness"
-
-# E2E 单文件
-pnpm playwright test test/e2e/happy-path.spec.js
 ```
 
 ---
@@ -147,24 +143,24 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 - `public/views/ws-services.js` — WS 端口详情页服务卡片网格 + 新建服务弹窗。
 - `public/views/ws-import.js` — 导入 WSDL 弹窗（解析预览 + 合并确认）。
 - `public/views/ws-detail.js` — WS 服务详情页（operation 侧栏 + XML 响应编辑）。
+- `public/views/sftp-detail.js` — SFTP 端口详情页文件浏览器（列表/面包屑/新建/上传/下载/编辑/重命名/删除）。
 - `public/editor.js` — CodeMirror 6 bootstrap（lang-json + lint + commands）。
 - `public/styles.css` — Cinematic Dark Glass 视觉方向（深色渐变 + 玻璃面板 + 靛蓝主色 + 背景光斑）。
 
-**全局状态键**（`public/app.js` 的 `state`）：`config / ports / endpoints / selectedId / dirty / runtime / runtimeStatus / logs / autoScroll / route / services / selectedOperationId`。`runtimeStatus` 是 `{port: {state, reason?}}` 字典，每 5s 轮询 `/api/runtime/status`；`route` 是 `{view:'home'} | {view:'port', port}`，由 `router.js` 驱动。
+**全局状态键**（`public/app.js` 的 `state`）：`config / ports / endpoints / selectedId / dirty / runtime / runtimeStatus / logs / autoScroll / route / services / selectedOperationId / logProtocolFilter`。`runtimeStatus` 是 `{port: {state, reason?}}` 字典，每 5s 轮询 `/api/runtime/status`；`route` 是 `{view:'home'} | {view:'port', port}`，由 `router.js` 驱动；`logProtocolFilter` 是日志区协议过滤（`all` 或 `http/tcp/udp/syslog/sftp`，按 `entry.protocol` 匹配，缺省视为 `http`）。
 
 ### 测试布局
 
 ```
 test/
-├── unit/           # vitest — 单模块 (config-store, log-buffer, errors, paths, sse, mock-engine, capture)
-├── integration/    # vitest + supertest — API 路由 (api.test, api-config, api-endpoints, api-logs, api-runtime)
-├── e2e/            # Playwright headless（MOCK_E2E_HEADED=1 转前台）(happy-path, json-editor, port-conflict, port-cards, port-detail, capture)
+├── unit/           # vitest — 单模块 (config-store, log-buffer, errors, paths, sse, mock-engine, capture, sftp-fs, sftp, ssh2-smoke, mock-engine-sftp)
+├── integration/    # vitest + supertest — API 路由 (api.test, api-config, api-endpoints, api-logs, api-runtime, api-sftp)
 └── helpers/
     ├── temp-dir.js     # tempDir(prefix) → {path, cleanup}
     └── test-server.js  # buildApp({storagePath, configStore, logBuffer, mockEngine}) → {app, request}
 ```
 
-**E2E 约定**：`bootServer()` 起一个真实 `startServer()`，用 `page.evaluate(() => fetch(...))` 走 API（更快更稳），用 `hitMock(port, path)` 直连 mock 端口。
+**浏览器功能验证**：使用 **ego-browser** 打开真实 WebUI 操作（建端口 → 启动引擎 → 实际功能路径 → 观察日志/状态）。项目不再维护 Playwright E2E 脚本。
 
 ---
 
@@ -175,7 +171,7 @@ test/
 3. **`ConfigStore.update(mutator)` 是唯一写入入口**。`mutator` 接收 `structuredClone(this.config)`，返回新对象 —— 不要在外面就地改 `this.config`。
 4. **SSE 客户端订阅**：`LogBuffer.subscribe(fn)` 返回 `unsubscribe`；`api.js` 启动时一次性挂上 broadcast，不要重复挂。
 5. **`embed-assets/` 是 `build.mjs` 的输入**，内容是 `public/` 的副本（vendor 文件）。改 `public/` 必须同步到 `embed-assets/`，否则编译产物不一致。
-6. **端口一等实体**：`data.json` v2 含 `ports: [{port, enabled}]`（v3 起加 `type`；另有可选 `name` 展示名——创建/补建时留空则按类型自动生成 `API-N`/`WS-N`/`TCP-N`/`UDP-N`/`SYSLOG-N`，规则见 `src/port-name.js`，名称非唯一、非标识符）；v1 数据加载时自动迁移。禁用端口不随启动绑定；空端口绑定后全返回 404。
+6. **端口一等实体**：`data.json` v2 含 `ports: [{port, enabled}]`（v3 起加 `type`；另有可选 `name` 展示名——创建/补建时留空则按类型自动生成 `API-N`/`WS-N`/`TCP-N`/`UDP-N`/`SYSLOG-N`/`SFTP-N`，规则见 `src/port-name.js`，名称非唯一、非标识符）；v1 数据加载时自动迁移。禁用端口不随启动绑定；空端口绑定后全返回 404。
 7. **端点自动补建端口**：`POST/PUT /api/endpoints` 引用未知端口时自动创建 `{port, enabled: true}`，保证不存在"有接口但端口实体缺失"的状态。
 8. **桌面壳只碰进程生命周期**：src-tauri/ 不得引入 mock 业务逻辑；sidecar 协议行（MOCK_READY/MOCK_ERROR）改动必须同步更新 src-tauri/src/sidecar.rs 的 parse_handshake_line。
 9. **端口分类型**：`type: 'http'|'ws'|'tcp'|'udp'|'syslog'|'sftp'` 创建后不可改；资源类型必须与端口类型匹配（`PORT_TYPE_MISMATCH`——`assertHttpPort` 对一切非 http 类型拒挂端点）。tcp/udp/syslog 为纯抓包端口：无 endpoints/services 实体，同端口号跨类型也不并存（端口号全局唯一）。syslog 复用 UDP 捕获路径，注入 `protocol:'syslog'` + `parse:parseSyslog` 给 entry 挂 `syslog` 字段；record 仍记 `'udp'`，stop/隔离/状态零改动。sftp 端口有 `sftp: { username, password, rootDir }`，固定账号密码认证，虚拟目录位于 `<storage>/sftp/<rootDir>`。

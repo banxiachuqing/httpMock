@@ -144,11 +144,12 @@ MCP 进程优先连接已运行的 mock server；未运行时自动拉起 headle
 | `pnpm start` | 启动服务（自动开浏览器） |
 | `pnpm test` | 跑单元 + 集成测试 |
 | `pnpm test:watch` | watch 模式 |
-| `pnpm test:e2e` | 跑 E2E（headed） |
 | `pnpm format` | Prettier write |
 | `pnpm dev:desktop` | 桌面模式调试（Tauri 窗口，自动构建 sidecar） |
 | `pnpm build:desktop` | 本机打包桌面安装包（macOS 出 .dmg） |
 | `pnpm sidecar:prepare` | 只重建桌面版内嵌的 Bun sidecar |
+
+> 浏览器功能验证使用 **ego-browser** 打开真实 WebUI 操作；项目不再维护 Playwright E2E 脚本。
 
 ## 🏗️ 架构
 

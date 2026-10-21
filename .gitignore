@@ -2,10 +2,6 @@ node_modules/
 .superpowers/
 *.log
 .DS_Store
-playwright-report/
-test-results/
-playwright/.cache/
-.playwright-mcp/
 coverage/
 
 # 并行开发隔离工作区

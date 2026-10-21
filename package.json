@@ -10,7 +10,6 @@
     "start": "node server.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
     "format": "prettier --write .",
     "tauri": "tauri",
     "sidecar:prepare": "node scripts/prepare-sidecar.mjs",
@@ -41,7 +40,6 @@
     "w3c-keyname": "^2.2.8"
   },
   "devDependencies": {
-    "@playwright/test": "^1.44.0",
     "@tauri-apps/cli": "^2.11.4",
     "supertest": "^7.0.0",
     "vitest": "^1.6.0"
