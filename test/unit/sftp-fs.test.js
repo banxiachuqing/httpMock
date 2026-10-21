@@ -8,6 +8,7 @@ import {
   resolveExisting,
   resolveForCreate,
   ensureRoot,
+  assertPathInside,
   SftpFsError,
   listDir,
   readFileContent,
@@ -77,10 +78,41 @@ describe('路径监狱', () => {
     expect(r.absolute).toBe(path.join(root, 'a', 'b', 'c.txt'));
   });
 
+  it('拒绝与根目录同前缀的兄弟目录（root-evil 不算 root 内）', async () => {
+    const sibling = `${root}-evil`;
+    fs.mkdirSync(sibling, { recursive: true });
+    fs.writeFileSync(path.join(sibling, 'x.txt'), 'x');
+    try {
+      // 虚拟路径不能带 .. 逃出根
+      await expect(resolveExisting(root, `/../${path.basename(sibling)}/x.txt`)).rejects.toThrow(/PERMISSION_DENIED/);
+      // 前缀边界：兄弟目录只差一个后缀，不在根内
+      expect(() => assertPathInside(fs.realpathSync(root), fs.realpathSync(path.join(sibling, 'x.txt'))))
+        .toThrow(/PERMISSION_DENIED/);
+    } finally {
+      fs.rmSync(sibling, { recursive: true, force: true });
+    }
+  });
+
   it('ensureRoot 创建并返回真实根路径', async () => {
     const nested = path.join(root, 'x', 'y');
     const real = await ensureRoot(nested);
     expect(fs.realpathSync(nested)).toBe(real);
+  });
+});
+
+describe('assertPathInside', () => {
+  it('根目录本身与根内路径通过', () => {
+    expect(() => assertPathInside(root, root)).not.toThrow();
+    expect(() => assertPathInside(root, path.join(root, 'a', 'b.txt'))).not.toThrow();
+  });
+
+  it('根外路径拒绝', () => {
+    expect(() => assertPathInside(root, path.join(root, '..', 'outside.txt'))).toThrow(/PERMISSION_DENIED/);
+  });
+
+  it('同前缀兄弟目录拒绝', () => {
+    expect(() => assertPathInside(root, `${root}-evil`)).toThrow(/PERMISSION_DENIED/);
+    expect(() => assertPathInside(root, path.join(`${root}-evil`, 'x.txt'))).toThrow(/PERMISSION_DENIED/);
   });
 });
 
@@ -148,5 +180,37 @@ describe('文件系统操作', () => {
     const st = await statVirtual(root, '/a.txt');
     expect(st).toMatchObject({ isDirectory: false, size: 3 });
     expect((await statVirtual(root, '/')).isDirectory).toBe(true);
+  });
+
+  // POSIX 语义：remove/rename 作用于链接本身，不解引用目标（否则会误删目标文件）
+  it.skipIf(process.platform === 'win32')('删除软链只删链接，目标文件内容保留', async () => {
+    fs.writeFileSync(path.join(root, 'target.txt'), 'keep');
+    fs.symlinkSync(path.join(root, 'target.txt'), path.join(root, 'link.txt'));
+    await removeVirtual(root, '/link.txt');
+    expect(fs.existsSync(path.join(root, 'link.txt'))).toBe(false);
+    expect(fs.readFileSync(path.join(root, 'target.txt'), 'utf8')).toBe('keep');
+  });
+
+  it.skipIf(process.platform === 'win32')('重命名软链移动链接本身，目标文件内容保留', async () => {
+    fs.writeFileSync(path.join(root, 'target.txt'), 'keep');
+    fs.symlinkSync(path.join(root, 'target.txt'), path.join(root, 'link.txt'));
+    await renameVirtual(root, '/link.txt', '/moved.txt');
+    expect(fs.existsSync(path.join(root, 'link.txt'))).toBe(false);
+    expect(fs.lstatSync(path.join(root, 'moved.txt')).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(path.join(root, 'target.txt'), 'utf8')).toBe('keep');
+  });
+
+  it.skipIf(process.platform === 'win32')('删除指向根外的软链只影响链接，根外文件内容不变', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sftp-out-rm-'));
+    const target = path.join(outside, 'secret.txt');
+    fs.writeFileSync(target, 'secret');
+    fs.symlinkSync(target, path.join(root, 'out-link.txt'));
+    try {
+      await removeVirtual(root, '/out-link.txt');
+      expect(fs.existsSync(path.join(root, 'out-link.txt'))).toBe(false);
+      expect(fs.readFileSync(target, 'utf8')).toBe('secret');
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

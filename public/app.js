@@ -1092,10 +1092,14 @@ function syslogSeverityLevel(severity) {
   return "debug";
 }
 
-function syslogMessagePreview(message) {
+// 日志正文摘要（过长截断）
+function messagePreview(message, max = 80) {
   if (!message) return "";
-  const MAX = 80;
-  return message.length > MAX ? message.slice(0, MAX) + "…" : message;
+  return message.length > max ? message.slice(0, max) + "…" : message;
+}
+
+function syslogMessagePreview(message) {
+  return messagePreview(message);
 }
 
 function renderCaptureLogEntry(entry) {
@@ -1129,12 +1133,15 @@ function renderCaptureLogEntry(entry) {
     <span class="log-ip mono"></span>
     <span class="log-result"></span>
   `;
-  // Sftp：路径列显示虚拟路径，重命名显示 old → new；Syslog 结构化：hostname · message 摘要；fallback 同其他抓包 → remote
+  // Sftp：路径列显示虚拟路径，重命名显示 old → new；无路径但有正文（告警）时显示正文；
+  // Syslog 结构化：hostname · message 摘要；fallback 同其他抓包 → remote
   const pathEl = row.querySelector(".log-path");
   if (isSftp) {
     pathEl.textContent = entry.event === "rename"
       ? `${entry.path || ""} → ${entry.toPath || ""}`
-      : `${entry.path || "—"}`;
+      : entry.path
+        ? entry.path
+        : messagePreview(entry.message) || "—";
   } else if (sys?.hostname) {
     pathEl.textContent = `${sys.hostname} · ${syslogMessagePreview(sys.message)}`;
   } else {
@@ -1142,7 +1149,8 @@ function renderCaptureLogEntry(entry) {
   }
   row.querySelector(".log-ip").textContent = isSftp ? entry.remote || "—" : remoteIp || "—";
   row.querySelector(".log-result").textContent = isSftp
-    ? ({ auth: "登录", auth_failed: "登录失败", upload: "上传", download: "下载", mkdir: "建目录", rmdir: "删目录", remove: "删除", rename: "重命名" }[entry.event] || "SFTP")
+    ? ({ auth: "登录", auth_failed: "登录失败", upload: "上传", download: "下载", mkdir: "建目录", rmdir: "删目录", remove: "删除", rename: "重命名" }[entry.event]
+        || (entry.message ? "告警" : "SFTP"))
     : entry.event
     ? entry.event === "connect"
       ? "连接建立"
@@ -1184,6 +1192,7 @@ function renderSftpLogDetail(entry) {
     ["路径", entry.path || "—"],
   ];
   if (entry.toPath) rows.push(["目标路径", entry.toPath]);
+  if (entry.message) rows.push(["消息", entry.message]);
   if (entry.bytes !== undefined) rows.push(["字节数", `${entry.bytes} B`]);
   if (entry.durationMs !== undefined) rows.push(["耗时", `${entry.durationMs} ms`]);
   if (entry.code) rows.push(["错误码", entry.code]);

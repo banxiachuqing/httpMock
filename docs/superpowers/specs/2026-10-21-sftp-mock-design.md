@@ -1,7 +1,7 @@
 # SFTP Mock 设计
 
 - 日期：2026-10-21
-- 状态：已确认（用户 2026-10-21 批准）
+- 状态：已实现（2026-10-21）
 - 前置：在现有 HTTP/SOAP/TCP/UDP/Syslog mock 之上，新增 `sftp` 端口类型，提供**可读写的虚拟文件系统**，并同步暴露到 MCP。
 
 ---
@@ -280,16 +280,17 @@
 
 - `test/integration/api-sftp.test.js`：全部文件路由、路径校验、类型不匹配、大小上限、删除目录语义。
 - `test/integration/api-ports.test.js` 扩充：创建 sftp 端口（带/不带凭据）、凭据部分更新、删除端口级联删目录。
-- `test/integration/sftp-server.test.js`：起真实引擎，用 `ssh2` 客户端实测——错误密码被拒；正确登录后 realpath/readdir/下载/上传/mkdir/rename/remove/stat；日志条目正确；越狱尝试被拒；停引擎后连接关闭。
+- `test/unit/sftp.test.js` + `test/unit/mock-engine-sftp.test.js`：真实 ssh2 客户端与真实引擎实测——错误密码被拒；正确登录后 realpath/readdir/下载/上传/mkdir/rename/remove/stat；日志条目正确；越狱尝试被拒；停引擎后连接关闭。
 - MCP：工具清单包含 4 个新工具；`create_port` sftp 透传凭据；文件工具读写与 `get_logs` protocol 过滤。
 
-**E2E**（`test/e2e/sftp.spec.js`，Playwright headless）
+**浏览器功能验证（ego-browser）**
 
-- UI 建 SFTP 端口 → 用 `ssh2` 客户端上传文件 → UI 文件浏览器出现该文件、日志流出现 `upload` 条目 → UI 编辑文本文件 → 客户端下载到新内容 → UI 重命名/删除。
+- 用 ego-browser 打开真实 WebUI：建 SFTP 端口 → 启动引擎 → 文件浏览器新建/编辑/上传/下载/重命名/删除 → 日志流出现对应 sftp 条目并可按协议过滤。
+- 项目已移除全部 Playwright E2E 脚本（`test/e2e/`、`playwright.config.js`、`test:e2e`），后续功能验证统一走 ego-browser。
 
 **回归**
 
-- 改完跑全量 `pnpm test`（集成测试对端口实体使用全对象 `toEqual`，新增字段可能连锁失败）+ `pnpm test:e2e`。
+- 改完跑全量 `pnpm test`（集成测试对端口实体使用全对象 `toEqual`，新增字段可能连锁失败）；浏览器功能用 ego-browser 验证。
 
 ## 12. 依赖与打包风险
 

@@ -50,7 +50,7 @@ export function generateValidHostKey(generate = utils.generateKeyPairSync) {
   throw new Error('failed to generate a valid ed25519 host key');
 }
 
-function loadOrCreateHostKeySync(hostKeyPath, logBuffer) {
+function loadOrCreateHostKeySync(hostKeyPath, logBuffer, port) {
   try {
     const key = fsSync.readFileSync(hostKeyPath, 'utf8');
     // 用 ssh2 自己的解析器校验，避免「含 PRIVATE KEY 字样但实际不可用」的文件在 Server 构造时崩溃。
@@ -58,7 +58,11 @@ function loadOrCreateHostKeySync(hostKeyPath, logBuffer) {
     throw new Error('invalid host key file');
   } catch (e) {
     if (e.code !== 'ENOENT') {
-      pushLog(logBuffer, { level: 'warn', source: 'sftp', message: `host key 无效，已重新生成: ${e.message}` });
+      // 带 protocol 才能在协议过滤（sftp）下与其它 sftp 告警一致地显示正文
+      pushLog(logBuffer, {
+        protocol: 'sftp', port, level: 'warn', source: 'sftp',
+        message: `host key 无效，已重新生成: ${e.message}`,
+      });
     }
   }
   const privateKey = generateValidHostKey();
@@ -79,7 +83,7 @@ export function createSftpServer({
   maxSessions = MAX_SESSIONS,
 }) {
   fsSync.mkdirSync(rootDir, { recursive: true });
-  const hostKey = loadOrCreateHostKeySync(hostKeyPath, logBuffer);
+  const hostKey = loadOrCreateHostKeySync(hostKeyPath, logBuffer, port);
   const sessions = new Set();
 
   const server = new Server({ hostKeys: [hostKey] }, (client) => {
@@ -102,14 +106,28 @@ export function createSftpServer({
       return;
     }
     sessions.add(client);
-    client.on('close', () => sessions.delete(client));
-
     let username = null;
+    // 非 password 方法（none 探测、publickey 等）被拒时先暂存：
+    // ssh2 客户端每次连接都会先发 none 探测，只有连接最终未认证成功才算「认证失败」，
+    // 否则正常登录也会被记成 auth_failed。
+    let pendingAuthFailure = null;
+    client.on('close', () => {
+      sessions.delete(client);
+      if (!pendingAuthFailure) return;
+      pushLog(logBuffer, {
+        protocol: 'sftp', port, remote, username: pendingAuthFailure.username, level: 'warn',
+        event: 'auth_failed', status: 'error', code: 'PERMISSION_DENIED', method: pendingAuthFailure.method,
+      });
+      pendingAuthFailure = null;
+    });
+
     client.on('authentication', (ctx) => {
       if (ctx.method !== 'password') {
+        pendingAuthFailure = { username: ctx.username, method: ctx.method };
         ctx.reject(['password']);
         return;
       }
+      pendingAuthFailure = null;
       const okUser = ctx.username === auth.username;
       const okPass = passwordMatches(auth.password, ctx.password);
       if (okUser && okPass) {
@@ -121,7 +139,7 @@ export function createSftpServer({
       } else {
         pushLog(logBuffer, {
           protocol: 'sftp', port, remote, username: ctx.username, level: 'warn',
-          event: 'auth_failed', status: 'error', code: 'PERMISSION_DENIED',
+          event: 'auth_failed', status: 'error', code: 'PERMISSION_DENIED', method: 'password',
         });
         ctx.reject(['password']);
       }
@@ -306,7 +324,7 @@ function handleSftp(sftp, ctx) {
       sftp.handle(reqid, alloc({
         kind: 'file', fh, path: vpath, intent, startedAt,
         bytesRead: 0, bytesWritten: 0, initialSize,
-        append: !!(flags & F.APPEND), limitHit: false,
+        append: !!(flags & F.APPEND), limitHit: false, failed: false,
       }));
     } catch (e) {
       logOp(intent, filename, 'error', startedAt, { code: e.code || 'FAILURE' });
@@ -333,6 +351,8 @@ function handleSftp(sftp, ctx) {
     if (h.kind === 'dir') return sftp.status(reqid, S.OK);
     h.fh.close().then(() => {
       sftp.status(reqid, S.OK);
+      // 失败过的 handle 不再补一条 ok：一个逻辑操作只落一条日志（spec §6）
+      if (h.failed) return;
       logOp(h.intent, h.path, 'ok', h.startedAt, {
         bytes: h.intent === 'upload' ? h.bytesWritten : h.bytesRead,
       });
@@ -354,6 +374,7 @@ function handleSftp(sftp, ctx) {
     if (nextFileSize > maxFileBytes) {
       if (!h.limitHit) {
         h.limitHit = true;
+        h.failed = true;
         logOp('upload', h.path, 'error', h.startedAt, { code: 'FILE_TOO_LARGE' });
       }
       return sftp.status(reqid, S.FAILURE);
@@ -361,7 +382,10 @@ function handleSftp(sftp, ctx) {
     h.fh.write(data, 0, data.length, offset).then(() => {
       h.bytesWritten = nextTransfer;
       sftp.status(reqid, S.OK);
-    }).catch(() => sftp.status(reqid, S.FAILURE));
+    }).catch(() => {
+      h.failed = true;
+      sftp.status(reqid, S.FAILURE);
+    });
   });
 
   sftp.on('MKDIR', async (reqid, filename) => {

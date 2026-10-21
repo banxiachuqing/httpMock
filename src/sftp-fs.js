@@ -86,6 +86,28 @@ export async function resolveExisting(root, vpath) {
   return { virtual, absolute, real };
 }
 
+/**
+ * 按字面路径解析：只校验父目录的 realpath 在根内，不解引用最终组件。
+ * 用于「操作链接本身」的场景（remove/rename 软链），避免误删/误移链接指向的目标文件。
+ */
+export async function resolveLiteral(root, vpath) {
+  const virtual = normalizeVirtualPath(vpath);
+  const absolute = absoluteFor(root, virtual);
+  const realRoot = await ensureRoot(root);
+  const isRoot = path.resolve(absolute) === path.resolve(root);
+  if (!isRoot) {
+    let realParent;
+    try {
+      realParent = await fs.realpath(path.dirname(absolute));
+    } catch (e) {
+      if (e.code === 'ENOENT') throw new SftpFsError('NO_SUCH_FILE', 'parent directory not found');
+      throw e;
+    }
+    assertPathInside(realRoot, realParent);
+  }
+  return { virtual, absolute };
+}
+
 export async function resolveForCreate(root, vpath, { createParents = false } = {}) {
   const virtual = normalizeVirtualPath(vpath);
   const absolute = absoluteFor(root, virtual);
@@ -193,6 +215,16 @@ export async function mkdirVirtual(root, vpath) {
 }
 
 export async function removeVirtual(root, vpath, { recursive = false } = {}) {
+  const literal = await resolveLiteral(root, vpath);
+  const ls = await fs.lstat(literal.absolute).catch((e) => {
+    if (e.code === 'ENOENT') throw new SftpFsError('NO_SUCH_FILE', 'no such file');
+    throw e;
+  });
+  // 软链：删除链接本身，不解引用目标（POSIX unlink 语义）
+  if (ls.isSymbolicLink()) {
+    await fs.unlink(literal.absolute);
+    return { path: literal.virtual, deleted: true };
+  }
   const { virtual, real } = await resolveExisting(root, vpath);
   const st = await fs.lstat(real);
   if (st.isDirectory()) {
@@ -210,8 +242,12 @@ export async function removeVirtual(root, vpath, { recursive = false } = {}) {
 }
 
 export async function renameVirtual(root, from, to, { overwrite = false } = {}) {
-  const src = await resolveExisting(root, from);
+  const srcLiteral = await resolveLiteral(root, from);
   const dst = await resolveForCreate(root, to, { createParents: false });
+  const srcStat = await fs.lstat(srcLiteral.absolute).catch((e) => {
+    if (e.code === 'ENOENT') throw new SftpFsError('NO_SUCH_FILE', 'no such file');
+    throw e;
+  });
   if (!overwrite) {
     const exists = await fs.lstat(dst.absolute).then(() => true, (e) => {
       if (e.code === 'ENOENT') return false;
@@ -219,8 +255,12 @@ export async function renameVirtual(root, from, to, { overwrite = false } = {}) 
     });
     if (exists) throw new SftpFsError('ALREADY_EXISTS', 'target already exists');
   }
-  await fs.rename(src.real, dst.absolute);
-  return { from: src.virtual, to: dst.virtual };
+  // 软链：改名作用于链接本身，不解引用目标（POSIX rename 语义）
+  const srcPath = srcStat.isSymbolicLink()
+    ? srcLiteral.absolute
+    : (await resolveExisting(root, from)).real;
+  await fs.rename(srcPath, dst.absolute);
+  return { from: srcLiteral.virtual, to: dst.virtual };
 }
 
 export async function setStatVirtual(root, vpath, attrs = {}) {

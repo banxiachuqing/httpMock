@@ -78,6 +78,8 @@ describe('createSftpServer 认证与会话', () => {
     const auth = logs.find((e) => e.event === 'auth');
     expect(auth).toMatchObject({ protocol: 'sftp', username: 'mock', status: 'ok' });
     expect(auth).not.toHaveProperty('password'); // 不记录密码字段
+    // none 探测被拒不算认证失败：正常登录不得出现 auth_failed
+    expect(logs.some((e) => e.event === 'auth_failed')).toBe(false);
   });
 
   it('错误密码被拒绝并记 auth_failed（不含密码）', async () => {
@@ -87,6 +89,20 @@ describe('createSftpServer 认证与会话', () => {
     const fail = logs.find((e) => e.event === 'auth_failed');
     expect(fail).toMatchObject({ username: 'mock', status: 'error', level: 'warn' });
     expect(JSON.stringify(fail)).not.toContain('wrong');
+  });
+
+  it('非 password 认证方法（none）被拒绝并记 auth_failed', async () => {
+    const s = await startServer();
+    server = s.server; sessions = s.sessions;
+    // 不带密码：ssh2 客户端只会尝试 none 方法
+    await expect(new Promise((resolve, reject) => {
+      const c = new Client();
+      c.on('ready', resolve).on('error', reject)
+        .connect({ host: '127.0.0.1', port: s.port, username: 'mock', readyTimeout: 3000 });
+    })).rejects.toBeTruthy();
+    await new Promise((r) => setTimeout(r, 100));
+    const fail = logs.find((e) => e.event === 'auth_failed');
+    expect(fail).toMatchObject({ protocol: 'sftp', username: 'mock', status: 'error', method: 'none' });
   });
 
   it('并发会话超过上限时拒绝新连接', async () => {
@@ -308,6 +324,26 @@ describe('SFTP 写操作与错误语义', () => {
       expect(st.size).toBeLessThanOrEqual(1024);
       await new Promise((r) => setTimeout(r, 50));
       expect(logs.some((e) => e.code === 'FILE_TOO_LARGE')).toBe(true);
+    } finally {
+      c.end();
+      for (const x of smallSessions) x.end();
+      await new Promise((r) => small.server.close(r));
+    }
+  });
+
+  it('写超限只落一条 upload 错误日志（CLOSE 不再补一条 ok）', async () => {
+    const small = await startServer({ maxFileBytes: 1024 });
+    const smallSessions = small.sessions;
+    const c = await connect(small.port, 'mock', 'mock');
+    const sp = await openSftp(c);
+    try {
+      await expect(new Promise((resolve, reject) =>
+        sp.writeFile('/over.bin', crypto.randomBytes(4096), (err) => (err ? reject(err) : resolve()))))
+        .rejects.toBeTruthy();
+      await new Promise((r) => setTimeout(r, 100));
+      const uploads = logs.filter((e) => e.event === 'upload' && e.path === '/over.bin');
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0]).toMatchObject({ status: 'error', code: 'FILE_TOO_LARGE' });
     } finally {
       c.end();
       for (const x of smallSessions) x.end();
