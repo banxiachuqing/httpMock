@@ -10,6 +10,7 @@ import { nextPortName } from './port-name.js';
 import { findOccupier, forceFreePort } from './port-occupier.js';
 import { registerPreviewRoutes } from './api-preview.js';
 import { registerPortRoutes } from './api-ports.js';
+import { registerSftpRoutes } from './api-sftp.js';
 import { registerServiceRoutes, toPublicService } from './api-services.js';
 import { registerMcpHttpRoutes } from './mcp-http.js';
 
@@ -343,6 +344,9 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
 
   // Ports CRUD（端口一等实体）
   registerPortRoutes(app, { configStore, mockEngine, notifyConfigChange, logBuffer });
+
+  // SFTP 虚拟目录文件管理（直接操作磁盘，不依赖引擎运行状态）
+  registerSftpRoutes(app, { configStore, mockEngine });
 
   // WebService services CRUD + WSDL 解析（spec §5）
   registerServiceRoutes(app, { configStore, mockEngine, notifyConfigChange });
