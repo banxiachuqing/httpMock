@@ -108,7 +108,7 @@ export function registerSftpRoutes(app, { configStore, mockEngine }) {
       const { entity, root } = requireSftpPort(configStore, req.params.port);
       res.json({
         port: entity.port,
-        username: entity.sftp.username,
+        username: entity.sftp?.username || 'mock',
         rootPath: root,
         host: mockEngine?.bindHost || '127.0.0.1',
       });

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ConfigStore } from '../../src/config-store.js';
@@ -86,5 +87,27 @@ describe('SFTP 文件 API', () => {
   it('引擎停止时文件管理仍可用', async () => {
     const r = await ctx.request.put('/api/sftp/2222/file').send({ path: '/x.txt', content: 'ok' });
     expect(r.status).toBe(200);
+  });
+
+  it('大于 4 MiB 的文件可经 REST 上传并逐字节读回', async () => {
+    const buf = crypto.randomBytes(5 * 1024 * 1024);
+    const put = await ctx.request.put('/api/sftp/2222/file')
+      .send({ path: '/big.bin', content: buf.toString('base64'), encoding: 'base64' });
+    expect(put.status).toBe(200);
+    expect(put.body.size).toBe(buf.length);
+    const get = await ctx.request.get('/api/sftp/2222/file')
+      .query({ path: '/big.bin', encoding: 'base64' });
+    expect(get.status).toBe(200);
+    expect(Buffer.from(get.body.content, 'base64').equals(buf)).toBe(true);
+  });
+
+  it('缺少 sftp 凭据的旧实体 meta 返回默认用户名', async () => {
+    await store.update((cfg) => {
+      cfg.ports = [...cfg.ports, { port: 2223, enabled: true, type: 'sftp', sftp: { rootDir: 'port-2223' } }];
+      return cfg;
+    });
+    const meta = await ctx.request.get('/api/sftp/2223/meta');
+    expect(meta.status).toBe(200);
+    expect(meta.body.username).toBe('mock');
   });
 });

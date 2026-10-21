@@ -108,6 +108,9 @@ function validateEndpointBody(body, { partial = false } = {}) {
 
 export function createApi({ configStore, logBuffer, mockEngine }) {
   const app = express();
+  // SFTP 文件接口允许上传更大内容（与 MAX_SFTP_FILE_BYTES 64 MiB 对齐，base64 膨胀后约 86 MiB）。
+  // 挂在 /api/sftp 前缀下并先于全局解析器：body-parser 解析后置 req._body，全局解析器会自动跳过。
+  app.use('/api/sftp', express.json({ limit: '96mb' }));
   app.use(express.json({ limit: '4mb' }));
 
   const sse = sseMiddleware();
