@@ -112,4 +112,21 @@ describe('createSftpServer 认证与会话', () => {
     conn.end();
     expect(logs.some((e) => e.level === 'warn' && /client error/.test(e.message || ''))).toBe(true);
   });
+
+  it('超过会话上限被拒绝的连接收到畸形包也不会打挂进程', async () => {
+    const s = await startServer({ maxSessions: 1 });
+    server = s.server; sessions = s.sessions;
+    const first = await connect(s.port, 'mock', 'mock');
+    const bad = net.connect(s.port, '127.0.0.1');
+    await new Promise((resolve) => bad.on('connect', resolve));
+    bad.write('SSH-2.0-test\r\n');
+    bad.write(Buffer.from('garbage-garbage!'));
+    await new Promise((r) => setTimeout(r, 150));
+    bad.destroy();
+    first.end();
+    await new Promise((r) => setTimeout(r, 100));
+    const again = await connect(s.port, 'mock', 'mock');
+    again.end();
+    expect(logs.some((e) => e.event === 'session_rejected' || /client error/.test(e.message || ''))).toBe(true);
+  });
 });
