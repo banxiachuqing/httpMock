@@ -55,6 +55,13 @@ test('文件浏览器：列表、编辑、新建目录、重命名、删除、�
   await page.waitForSelector('#viewSftpPort:not([hidden])');
   await expect(page.locator('#sftpList')).toContainText('hello.txt');
 
+  // 新建同名文件必须被拦下，不得清空既有内容
+  await page.click('#sftpNewFile');
+  await page.fill('#sftpPromptInput', 'hello.txt');
+  await page.click('#sftpPromptConfirm');
+  await expect(page.locator('#sftpPromptError')).toContainText('已存在');
+  await page.click('#sftpPromptCancel');
+
   await page.click('#sftpList >> text=hello.txt');
   await expect(page.locator('#sftpFileModal')).toBeVisible();
   await page.fill('#sftpFileText', 'hello world');

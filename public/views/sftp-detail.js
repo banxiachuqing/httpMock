@@ -255,6 +255,11 @@ export function createSftpDetailView({ els, state, api, refreshAll }) {
       fail(`浏览器上传单次上限 ${formatBytes(MAX_UI_UPLOAD_BYTES)}`);
       return;
     }
+    // 同名目标会静默覆盖既有文件（PUT 覆盖），先判重
+    if (entries.some((e) => e.name === file.name)) {
+      fail('已存在同名文件或目录');
+      return;
+    }
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       await api.putSftpFile(port(), joinPath(currentPath, file.name), toBase64(bytes), 'base64');
@@ -266,6 +271,8 @@ export function createSftpDetailView({ els, state, api, refreshAll }) {
   els.sftpNewFile.addEventListener('click', () => openPrompt({
     title: '新建文件', label: '文件名',
     onConfirm: async (value) => {
+      // 同名目标会静默清空既有文件（PUT 覆盖），先判重
+      if (entries.some((e) => e.name === value)) throw new Error('已存在同名文件或目录');
       await api.putSftpFile(port(), joinPath(currentPath, value), '', 'utf8');
       await load(currentPath);
       showToast({ type: 'success', message: '已创建文件' });
