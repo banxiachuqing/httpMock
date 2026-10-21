@@ -51,7 +51,8 @@ describe('路径监狱', () => {
     expect(r.virtual).toBe('/a.txt');
   });
 
-  it('拒绝指向根外的软链', async () => {
+  // Windows 无开发者模式时创建符号链接需要额外权限；该用例只在 POSIX 上跑（实现本身的 realpath 校验跨平台一致）
+  it.skipIf(process.platform === 'win32')('拒绝指向根外的软链', async () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sftp-out-'));
     fs.writeFileSync(path.join(outside, 'secret.txt'), 's');
     fs.symlinkSync(outside, path.join(root, 'link'));
