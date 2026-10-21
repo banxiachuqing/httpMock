@@ -3,7 +3,7 @@
 > 一个带 WebUI 的本地 mock 服务。配置多个接口、启动引擎、实时看请求日志。
 > 支持浏览器模式、桌面应用（Tauri 壳 + Bun sidecar）与 MCP（AI 助手直接管理 mock）。
 
-![version](https://img.shields.io/badge/version-2.0.0-7cffaf)
+![version](https://img.shields.io/badge/version-2.4.3-7cffaf)
 
 ## ✨ 特性
 
@@ -12,7 +12,8 @@
 - 🌐 **WebUI** —— 浏览器中配置接口、点击启动、看请求日志（浏览器模式同样可用）
 - 🎨 **双主题** —— 暗色 / 亮色（浅色玻璃），设置面板三态切换：跟随系统 / 亮色 / 暗色，即时生效
 - 📡 **多端口** —— 一个配置可触发多个端口同时监听，端口隔离（单个失败不影响其他）
-- 🔍 **精确路由** —— `(method, path)` 完全匹配，支持任意 HTTP 状态码
+- 🧩 **多协议端口** —— HTTP / WS(SOAP) / TCP / UDP / Syslog / SFTP 六种类型；WS 端口支持导入 WSDL 生成操作骨架并把地址重写到 mock 自身，TCP/UDP/Syslog 为纯抓包端口
+- 🔍 **精确路由** —— `(method, path)` 完全匹配，path 支持 `*`（单段）与 `**`（跨段）通配，支持任意 HTTP 状态码
 - 🧬 **动态响应** —— 响应 JSON 内嵌 `{{$uuid}}`、`{{$int:1:100}}`、`{{$lorem.paragraph}}` 等生成器表达式，首次请求实时求值（faker 驱动）
 - 📝 **JSON 编辑器** —— CodeMirror 6 语法高亮 + 实时校验 + 一键格式化，跟随主题切换
 - 📊 **实时日志** —— SSE 推送，500 条环形 buffer，日志详情弹窗（pretty JSON 查看器）
@@ -26,10 +27,10 @@
 
 | 平台 | 安装包 |
 |---|---|
-| macOS (Apple Silicon) | `Mock.Tools_2.0.0_aarch64.dmg` |
-| macOS (Intel) | `Mock.Tools_2.0.0_x64.dmg` |
-| Windows (x64) | `Mock.Tools_2.0.0_x64-setup.exe` |
-| Windows (ARM) | `Mock.Tools_2.0.0_arm64-setup.exe` |
+| macOS (Apple Silicon) | `Mock.Tools_2.4.3_aarch64.dmg` |
+| macOS (Intel) | `Mock.Tools_2.4.3_x64.dmg` |
+| Windows (x64) | `Mock.Tools_2.4.3_x64-setup.exe` |
+| Windows (ARM) | `Mock.Tools_2.4.3_arm64-setup.exe` |
 
 > macOS 未签名：首次打开请右键 App →「打开」。
 
@@ -68,6 +69,14 @@ pnpm dev:desktop  # 桌面模式（Tauri 窗口）
 5. 任何地方调这些接口，请求出现在底部日志面板；点击日志行查看详情（pretty JSON）
 
 > 端口冲突时：状态变“启动失败”，失败的端口标红，其他端口继续工作。
+
+**SFTP mock 用法**：新建端口选 **SFTP** 类型（默认端口 2222、账号密码 `mock` / `mock`，可改），启动后用任意 SFTP 客户端连：
+
+```bash
+sftp -P 2222 mock@127.0.0.1
+```
+
+虚拟目录在 `~/Documents/MockServer/sftp/port-<端口号>/`（文件真实落盘、重启保留），也能在端口详情页的文件浏览器里直接新建 / 上传 / 下载 / 编辑 / 重命名 / 删除。登录、上传、下载等关键操作会进日志面板，可按 SFTP 协议过滤。
 
 ## 🤖 MCP（AI 助手接入）
 
@@ -126,7 +135,7 @@ MCP 进程优先连接已运行的 mock server；未运行时自动拉起 headle
 >
 > 可选环境变量 `MOCK_MCP_URL`（如 `http://127.0.0.1:5050`）显式指定 server 地址，跳过自动发现（地址不可达时快速报错）。
 
-配置好后在 AI 里直接说“帮我 mock 一个 GET /api/users 返回用户列表，端口 9001”即可。
+配置好后在 AI 里直接说“帮我 mock 一个 GET /api/users 返回用户列表，端口 9001”即可；SFTP 文件也能让 AI 管，例如“在 SFTP 端口 2222 的 /inbox 放一个 notice.txt”。
 
 ## ⌨️ 快捷键
 
@@ -163,9 +172,13 @@ httpWork/
 │   ├── mcp-http.js          # MCP HTTP 端点 /mcp（Streamable HTTP 无状态，设置开关门控）
 │   ├── mcp-tools.js         # MCP 工具集（21 个，与 REST 路由 1:1 映射）
 │   ├── api-ports.js         # /api/ports 端口一等实体 CRUD
+│   ├── api-sftp.js          # /api/sftp 文件管理 REST（SFTP 端口）
+│   ├── api-services.js      # /api/services + /api/wsdl（WS 服务与 WSDL 导入）
 │   ├── api-preview.js       # 生成器目录 / 采样 / 预览路由
 │   ├── config-store.js      # data.json 读写 + 原子写 + 唯一性
 │   ├── mock-engine.js       # 每端口 http.Server + 调度 + 404 + 动态响应求值
+│   ├── sftp.js | sftp-fs.js # SFTP 服务端（SSH 握手/认证/操作日志）| 虚拟文件系统（路径监狱/读写）
+│   ├── capture.js | syslog.js | wsdl.js | soap-router.js  # TCP/UDP 抓包 / Syslog 解析 / WSDL / SOAP 路由
 │   ├── expression-resolver.js # {{$generator:args}} 表达式解析（引擎与预览共用）
 │   ├── generators/          # faker 生成器白名单注册表（uuid / int / lorem / date …）
 │   ├── log-buffer.js        # 环形 buffer + 订阅 fan-out
@@ -184,7 +197,7 @@ httpWork/
 └── test/
     ├── unit/                # Vitest 单元
     ├── integration/         # Vitest + supertest 集成
-    └── e2e/                 # Playwright headed
+    └── helpers/             # tempDir / test-server 测试脚手架
 ```
 
 **桌面模式**：Tauri 壳 spawn Bun sidecar（`MOCK_DESKTOP=1`），sidecar listen 成功打印 `MOCK_READY {"host","port"}`，壳解析后 WebView 导航到该地址；关窗隐藏到托盘，托盘菜单负责显示 / 重启 / 退出。
