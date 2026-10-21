@@ -8,6 +8,7 @@ const PREFIX_BY_TYPE = {
   tcp: 'TCP',
   udp: 'UDP',
   syslog: 'SYSLOG',
+  sftp: 'SFTP',
 };
 
 /** 端口类型对应的默认名前缀（http 特判为 API，其余取类型大写）。 */

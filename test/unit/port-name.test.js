@@ -8,6 +8,7 @@ describe('portNamePrefix：各端口类型的默认名前缀', () => {
     ['tcp', 'TCP'],
     ['udp', 'UDP'],
     ['syslog', 'SYSLOG'],
+    ['sftp', 'SFTP'],
   ])('%s → %s', (type, prefix) => {
     expect(portNamePrefix(type)).toBe(prefix);
   });

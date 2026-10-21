@@ -3,6 +3,8 @@ import { ConfigStore } from '../../src/config-store.js';
 import { buildApp } from '../helpers/test-server.js';
 import { tempDir } from '../helpers/temp-dir.js';
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 
 let dir, store, ctx;
 
@@ -394,5 +396,74 @@ describe('端口名称（name）', () => {
     await ctx.request.post('/api/services').send({ port: 9600, path: '/ws/S', name: 'S' });
     const r = await ctx.request.get('/api/ports');
     expect(r.body).toEqual([{ port: 9600, enabled: true, type: 'ws', name: 'WS-1' }]);
+  });
+});
+
+describe('SFTP 端口', () => {
+  it('默认凭据 mock/mock，自动分配 rootDir 与 SFTP-N 名称', async () => {
+    const r = await ctx.request.post('/api/ports').send({ port: 2222, type: 'sftp' });
+    expect(r.status).toBe(201);
+    expect(r.body).toEqual({
+      port: 2222, enabled: true, type: 'sftp', name: 'SFTP-1',
+      sftp: { username: 'mock', password: 'mock', rootDir: 'port-2222' },
+    });
+  });
+
+  it('自定义凭据并拒绝非法用户名/密码', async () => {
+    const ok = await ctx.request.post('/api/ports').send({
+      port: 2223, type: 'sftp', sftp: { username: 'user', password: 'pass' },
+    });
+    expect(ok.status).toBe(201);
+    expect(ok.body.sftp).toMatchObject({ username: 'user', password: 'pass' });
+
+    const emptyUser = await ctx.request.post('/api/ports').send({
+      port: 2224, type: 'sftp', sftp: { username: '   ', password: 'x' },
+    });
+    expect(emptyUser.status).toBe(400);
+    expect(emptyUser.body.code).toBe('INVALID_VALUE');
+
+    const emptyPass = await ctx.request.post('/api/ports').send({
+      port: 2224, type: 'sftp', sftp: { username: 'u', password: '' },
+    });
+    expect(emptyPass.status).toBe(400);
+  });
+
+  it('非 sftp 端口不能带 sftp 配置', async () => {
+    const r = await ctx.request.post('/api/ports').send({
+      port: 8081, type: 'http', sftp: { username: 'u', password: 'p' },
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.code).toBe('INVALID_VALUE');
+  });
+
+  it('凭据部分更新；rootDir 与 type 不可改', async () => {
+    await ctx.request.post('/api/ports').send({ port: 2225, type: 'sftp' });
+    const r = await ctx.request.put('/api/ports/2225').send({ sftp: { password: 'newpass' } });
+    expect(r.status).toBe(200);
+    expect(r.body.sftp).toEqual({ username: 'mock', password: 'newpass', rootDir: 'port-2225' });
+
+    const dir = await ctx.request.put('/api/ports/2225').send({ sftp: { rootDir: 'evil' } });
+    expect(dir.status).toBe(400);
+    expect(dir.body.code).toBe('FIELD_IMMUTABLE');
+
+    const type = await ctx.request.put('/api/ports/2225').send({ type: 'http' });
+    expect(type.status).toBe(400);
+    expect(type.body.code).toBe('FIELD_IMMUTABLE');
+  });
+
+  it('改端口号时 rootDir 保持不变', async () => {
+    await ctx.request.post('/api/ports').send({ port: 2226, type: 'sftp' });
+    const r = await ctx.request.put('/api/ports/2226').send({ port: 2227 });
+    expect(r.body.sftp.rootDir).toBe('port-2226');
+  });
+
+  it('删除端口时连带删除虚拟目录', async () => {
+    await ctx.request.post('/api/ports').send({ port: 2228, type: 'sftp' });
+    const rootDir = path.join(dir.path, 'sftp', 'port-2228');
+    fs.mkdirSync(rootDir, { recursive: true });
+    fs.writeFileSync(path.join(rootDir, 'a.txt'), 'x');
+    const r = await ctx.request.delete('/api/ports/2228');
+    expect(r.status).toBe(204);
+    expect(fs.existsSync(rootDir)).toBe(false);
   });
 });
