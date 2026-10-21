@@ -88,4 +88,11 @@ describe('MockEngine sftp 端口', () => {
       await new Promise((r) => blocker.close(r));
     }
   });
+
+  it.each(['..', '.', 'host_key'])('非法 rootDir %s 拒绝绑定', async (rootDir) => {
+    const port = await freePort();
+    const r = await engine.start([], [{ port, enabled: true, type: 'sftp',
+      sftp: { username: 'mock', password: 'mock', rootDir } }], []);
+    expect(r.failed.find((f) => f.port === port)?.reason).toBe('INVALID_CONFIG');
+  });
 });

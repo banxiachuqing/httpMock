@@ -229,7 +229,8 @@ export class MockEngine {  /**
           await bindOrFail(socket, port, this.bindHost);
         } else if (type === 'sftp') {
           const sftp = portEntity.sftp || {};
-          if (!sftp.rootDir || !/^[A-Za-z0-9._-]+$/.test(sftp.rootDir) || sftp.rootDir === 'host_key') {
+          if (!sftp.rootDir || !/^[A-Za-z0-9._-]+$/.test(sftp.rootDir)
+              || sftp.rootDir === 'host_key' || sftp.rootDir === '.' || sftp.rootDir === '..') {
             throw Object.assign(new Error('sftp rootDir invalid'), { code: 'INVALID_CONFIG' });
           }
           const rec = createSftpServer({
