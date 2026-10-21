@@ -10,6 +10,7 @@ import ssh2 from 'ssh2';
 import {
   MAX_SFTP_FILE_BYTES, listDir, statVirtual, resolveExisting, resolveForCreate,
   normalizeVirtualPath, SftpFsError,
+  mkdirVirtual, removeVirtual, renameVirtual, setStatVirtual,
 } from './sftp-fs.js';
 
 const { Server, utils } = ssh2;
@@ -275,22 +276,37 @@ function handleSftp(sftp, ctx) {
 
   sftp.on('OPEN', async (reqid, filename, flags) => {
     const startedAt = Date.now();
-    // Task 5 只读：写意图一律拒绝（Task 6 再开放），避免半成品 OPEN(TRUNC) 截断/创建文件
-    if (flags & (F.WRITE | F.APPEND | F.CREAT | F.TRUNC | F.EXCL)) {
-      return sftp.status(reqid, S.OP_UNSUPPORTED);
-    }
+    const intent = flags & F.WRITE ? 'upload' : 'download';
     try {
       const vpath = normalizeVirtualPath(filename);
-      const r = await resolveExisting(rootDir, vpath);
-      const st = await fs.stat(r.real).catch(() => null);
+      const isRead = !!(flags & F.READ);
+      const isWrite = !!(flags & F.WRITE);
+      let openFlags = isRead && isWrite ? fsSync.constants.O_RDWR
+        : isWrite ? fsSync.constants.O_WRONLY : fsSync.constants.O_RDONLY;
+      if (flags & F.APPEND) openFlags |= fsSync.constants.O_APPEND;
+      let absolute;
+      if (flags & F.CREAT) {
+        const r = await resolveForCreate(rootDir, vpath, { createParents: false });
+        absolute = r.absolute;
+        openFlags |= fsSync.constants.O_CREAT;
+        if (flags & F.TRUNC) openFlags |= fsSync.constants.O_TRUNC;
+        if (flags & F.EXCL) openFlags |= fsSync.constants.O_EXCL;
+      } else {
+        const r = await resolveExisting(rootDir, vpath);
+        absolute = r.real;
+        if (flags & F.TRUNC) openFlags |= fsSync.constants.O_TRUNC;
+      }
+      const st = await fs.stat(absolute).catch(() => null);
       if (st?.isDirectory()) throw new SftpFsError('TYPE_MISMATCH', 'is a directory');
-      const fh = await fs.open(r.real, fsSync.constants.O_RDONLY);
+      const ls = await fs.lstat(absolute).catch(() => null);
+      if (ls?.isSymbolicLink()) throw new SftpFsError('PERMISSION_DENIED', 'symbolic links are not supported');
+      const fh = await fs.open(absolute, openFlags, 0o644);
       sftp.handle(reqid, alloc({
-        kind: 'file', fh, path: vpath, intent: 'download', startedAt,
-        bytesRead: 0, bytesWritten: 0, append: false, limitHit: false,
+        kind: 'file', fh, path: vpath, intent, startedAt,
+        bytesRead: 0, bytesWritten: 0, append: !!(flags & F.APPEND), limitHit: false,
       }));
     } catch (e) {
-      logOp('download', filename, 'error', startedAt, { code: e.code || 'FAILURE' });
+      logOp(intent, filename, 'error', startedAt, { code: e.code || 'FAILURE' });
       replyError(reqid, e);
     }
   });
@@ -321,6 +337,108 @@ function handleSftp(sftp, ctx) {
       sftp.status(reqid, S.FAILURE);
       logOp(h.intent, h.path, 'error', h.startedAt, { code: 'FAILURE' });
     });
+  });
+
+  sftp.on('WRITE', (reqid, handleBuf, offset, data) => {
+    const h = get(handleBuf);
+    if (!h || h.kind !== 'file') return sftp.status(reqid, S.FAILURE);
+    const nextSize = h.append ? h.bytesWritten + data.length : Math.max(h.bytesWritten, offset + data.length);
+    if (nextSize > maxFileBytes) {
+      if (!h.limitHit) {
+        h.limitHit = true;
+        logOp('upload', h.path, 'error', h.startedAt, { code: 'FILE_TOO_LARGE' });
+      }
+      return sftp.status(reqid, S.FAILURE);
+    }
+    h.fh.write(data, 0, data.length, offset).then(() => {
+      h.bytesWritten = nextSize;
+      sftp.status(reqid, S.OK);
+    }).catch(() => sftp.status(reqid, S.FAILURE));
+  });
+
+  sftp.on('MKDIR', async (reqid, filename) => {
+    const startedAt = Date.now();
+    try {
+      const r = await mkdirVirtual(rootDir, filename);
+      sftp.status(reqid, S.OK);
+      logOp('mkdir', r.path, 'ok', startedAt);
+    } catch (e) {
+      replyError(reqid, e);
+      logOp('mkdir', filename, 'error', startedAt, { code: e.code || 'FAILURE' });
+    }
+  });
+
+  sftp.on('RMDIR', async (reqid, filename) => {
+    const startedAt = Date.now();
+    try {
+      const st = await statVirtual(rootDir, filename, { follow: false });
+      if (!st.isDirectory) throw new SftpFsError('TYPE_MISMATCH', 'not a directory');
+      const r = await removeVirtual(rootDir, filename, { recursive: false });
+      sftp.status(reqid, S.OK);
+      logOp('rmdir', r.path, 'ok', startedAt);
+    } catch (e) {
+      replyError(reqid, e);
+      logOp('rmdir', filename, 'error', startedAt, { code: e.code || 'FAILURE' });
+    }
+  });
+
+  sftp.on('REMOVE', async (reqid, filename) => {
+    const startedAt = Date.now();
+    try {
+      const st = await statVirtual(rootDir, filename, { follow: false });
+      if (st.isDirectory) throw new SftpFsError('TYPE_MISMATCH', 'is a directory');
+      const r = await removeVirtual(rootDir, filename, { recursive: false });
+      sftp.status(reqid, S.OK);
+      logOp('remove', r.path, 'ok', startedAt);
+    } catch (e) {
+      replyError(reqid, e);
+      logOp('remove', filename, 'error', startedAt, { code: e.code || 'FAILURE' });
+    }
+  });
+
+  sftp.on('RENAME', async (reqid, from, to) => {
+    const startedAt = Date.now();
+    try {
+      const r = await renameVirtual(rootDir, from, to, { overwrite: true });
+      sftp.status(reqid, S.OK);
+      logOp('rename', r.from, 'ok', startedAt, { toPath: r.to });
+    } catch (e) {
+      replyError(reqid, e);
+      logOp('rename', from, 'error', startedAt, { toPath: to, code: e.code || 'FAILURE' });
+    }
+  });
+
+  sftp.on('SETSTAT', async (reqid, filename, attrs) => {
+    try {
+      await setStatVirtual(rootDir, filename, {
+        size: attrs?.size,
+        mode: attrs?.mode,
+        atime: attrs?.atime ? new Date(attrs.atime * 1000) : undefined,
+        mtime: attrs?.mtime ? new Date(attrs.mtime * 1000) : undefined,
+      });
+      sftp.status(reqid, S.OK);
+    } catch (e) { replyError(reqid, e); }
+  });
+
+  sftp.on('FSETSTAT', async (reqid, handleBuf, attrs) => {
+    const h = get(handleBuf);
+    if (!h || h.kind !== 'file') return sftp.status(reqid, S.FAILURE);
+    try {
+      if (typeof attrs?.size === 'number') await h.fh.truncate(attrs.size);
+      if (typeof attrs?.mode === 'number') await h.fh.chmod(attrs.mode & 0o777);
+      if (attrs?.atime || attrs?.mtime) {
+        await h.fh.utimes(
+          attrs.atime ? new Date(attrs.atime * 1000) : new Date(),
+          attrs.mtime ? new Date(attrs.mtime * 1000) : new Date(),
+        );
+      }
+      sftp.status(reqid, S.OK);
+    } catch { sftp.status(reqid, S.FAILURE); }
+  });
+
+  sftp.on('EXTENDED', (reqid, ext) => {
+    if (ext === 'statvfs@openssh.com') return sftp.data(reqid, buildStatvfsBuffer());
+    sftp.status(reqid, S.OP_UNSUPPORTED);
   });
 
   sftp.on('close', () => {

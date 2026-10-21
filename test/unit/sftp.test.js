@@ -222,14 +222,116 @@ describe('SFTP 只读操作', () => {
       sftp.stat('/', (err, st) => (err ? reject(err) : resolve(st))));
     expect(dir.isDirectory()).toBe(true);
   });
+});
 
-  it('写打开在 Task 5 阶段被拒绝，且不创建/截断文件', async () => {
-    fs.writeFileSync(path.join(root, 'keep.txt'), 'original');
-    await expect(new Promise((resolve, reject) =>
-      sftp.open('/keep.txt', 'w', (err, handle) => (err ? reject(err) : resolve(handle))))).rejects.toBeTruthy();
-    await expect(new Promise((resolve, reject) =>
-      sftp.open('/new.txt', 'w', (err, handle) => (err ? reject(err) : resolve(handle))))).rejects.toBeTruthy();
-    expect(fs.readFileSync(path.join(root, 'keep.txt'), 'utf8')).toBe('original');
-    expect(fs.existsSync(path.join(root, 'new.txt'))).toBe(false);
+// test/unit/sftp.test.js —— 追加
+describe('SFTP 写操作与错误语义', () => {
+  let s, conn, sftp;
+  beforeEach(async () => {
+    s = await startServer();
+    server = s.server; sessions = s.sessions;
+    conn = await connect(s.port, 'mock', 'mock');
+    sftp = await openSftp(conn);
+  });
+  afterEach(() => { if (conn) conn.end(); });
+
+  const writeFile = (p, buf) => new Promise((resolve, reject) =>
+    sftp.writeFile(p, buf, (err) => (err ? reject(err) : resolve())));
+
+  it('1 MiB 随机二进制上传逐字节一致并记 upload 日志', async () => {
+    const data = crypto.randomBytes(1024 * 1024);
+    await writeFile('/up.bin', data);
+    expect(fs.readFileSync(path.join(root, 'up.bin')).equals(data)).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    const entry = logs.find((e) => e.event === 'upload');
+    expect(entry).toMatchObject({ path: '/up.bin', bytes: data.length, status: 'ok' });
+  });
+
+  it('空文件上传与覆盖截断', async () => {
+    await writeFile('/empty.txt', Buffer.alloc(0));
+    expect(fs.statSync(path.join(root, 'empty.txt')).size).toBe(0);
+    await writeFile('/t.txt', Buffer.from('longer-content'));
+    await writeFile('/t.txt', Buffer.from('short'));
+    expect(fs.readFileSync(path.join(root, 't.txt'), 'utf8')).toBe('short');
+  });
+
+  it('追加写（append 模式）', async () => {
+    await writeFile('/a.txt', Buffer.from('a'));
+    await new Promise((resolve, reject) =>
+      sftp.appendFile('/a.txt', Buffer.from('b'), (err) => (err ? reject(err) : resolve())));
+    expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('ab');
+  });
+
+  it('连接中断时未关闭的写 handle 记 CONNECTION_LOST 并保留已写内容', async () => {
+    const c = await connect(s.port, 'mock', 'mock');
+    const sp = await openSftp(c);
+    await new Promise((resolve, reject) => {
+      sp.open('/partial.bin', 'w', (err, handle) => {
+        if (err) return reject(err);
+        const payload = Buffer.from('partial-data');
+        sp.write(handle, payload, 0, payload.length, 0, (e) => {
+          if (e) return reject(e);
+          c.end(); // 不 CLOSE handle，直接断开
+          resolve();
+        });
+      });
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(fs.existsSync(path.join(root, 'partial.bin'))).toBe(true);
+    const lost = logs.find((e) => e.code === 'CONNECTION_LOST');
+    expect(lost).toMatchObject({ protocol: 'sftp', path: '/partial.bin', status: 'error' });
+    expect(lost.bytes).toBeGreaterThan(0);
+  });
+
+  it('mkdir/rename/rmdir/remove 并记关键操作日志', async () => {
+    await new Promise((resolve, reject) => sftp.mkdir('/dir', (e) => (e ? reject(e) : resolve())));
+    await writeFile('/dir/a.txt', Buffer.from('x'));
+    await new Promise((resolve, reject) => sftp.rename('/dir/a.txt', '/dir/b.txt', (e) => (e ? reject(e) : resolve())));
+    await new Promise((resolve, reject) => sftp.unlink('/dir/b.txt', (e) => (e ? reject(e) : resolve())));
+    await new Promise((resolve, reject) => sftp.rmdir('/dir', (e) => (e ? reject(e) : resolve())));
+    await new Promise((r) => setTimeout(r, 50));
+    const events = logs.map((e) => e.event);
+    expect(events).toEqual(expect.arrayContaining(['mkdir', 'rename', 'remove', 'rmdir']));
+    expect(logs.every((e) => e.status === 'ok')).toBe(true);
+  });
+
+  it('单文件上限：超过 maxFileBytes 的写入失败且保留已写部分', async () => {
+    const small = await startServer({ maxFileBytes: 1024 });
+    const smallSessions = small.sessions;
+    const c = await connect(small.port, 'mock', 'mock');
+    const sp = await openSftp(c);
+    try {
+      await expect(new Promise((resolve, reject) =>
+        sp.writeFile('/big.bin', crypto.randomBytes(4096), (err) => (err ? reject(err) : resolve()))))
+        .rejects.toBeTruthy();
+      const st = fs.statSync(path.join(root, 'big.bin'));
+      expect(st.size).toBeLessThanOrEqual(1024);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(logs.some((e) => e.code === 'FILE_TOO_LARGE')).toBe(true);
+    } finally {
+      c.end();
+      for (const x of smallSessions) x.end();
+      await new Promise((r) => small.server.close(r));
+    }
+  });
+
+  it('SETSTAT chmod 与 statvfs 扩展不会破坏会话', async () => {
+    await writeFile('/a.txt', Buffer.from('abc'));
+    await new Promise((resolve, reject) => sftp.chmod('/a.txt', 0o600, (e) => (e ? reject(e) : resolve())));
+    expect(fs.statSync(path.join(root, 'a.txt')).mode & 0o777).toBe(0o600);
+    const st2 = await new Promise((resolve, reject) => sftp.stat('/a.txt', (e, st) => (e ? reject(e) : resolve(st))));
+    expect(st2.size).toBe(3);
+  });
+});
+
+describe('buildStatvfsBuffer', () => {
+  it('返回 11 个 uint64 的合成容量', async () => {
+    const { buildStatvfsBuffer } = await import('../../src/sftp.js');
+    const buf = buildStatvfsBuffer();
+    expect(buf.length).toBe(88);
+    expect(buf.readBigUInt64BE(0)).toBe(4096n);
+    // f_namemax 是第 11 个 uint64（偏移 80）；偏移 72 是 f_flag，按 ssh2/OpenSSH 结构应为 0
+    expect(buf.readBigUInt64BE(72)).toBe(0n);
+    expect(buf.readBigUInt64BE(80)).toBe(255n);
   });
 });
