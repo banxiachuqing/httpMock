@@ -301,9 +301,12 @@ function handleSftp(sftp, ctx) {
       const ls = await fs.lstat(absolute).catch(() => null);
       if (ls?.isSymbolicLink()) throw new SftpFsError('PERMISSION_DENIED', 'symbolic links are not supported');
       const fh = await fs.open(absolute, openFlags, 0o644);
+      // APPEND 的限额必须按「文件最终大小」判断，不能只按本 handle 的写入量
+      const initialSize = (flags & F.TRUNC) ? 0 : (st?.size ?? 0);
       sftp.handle(reqid, alloc({
         kind: 'file', fh, path: vpath, intent, startedAt,
-        bytesRead: 0, bytesWritten: 0, append: !!(flags & F.APPEND), limitHit: false,
+        bytesRead: 0, bytesWritten: 0, initialSize,
+        append: !!(flags & F.APPEND), limitHit: false,
       }));
     } catch (e) {
       logOp(intent, filename, 'error', startedAt, { code: e.code || 'FAILURE' });
@@ -342,8 +345,13 @@ function handleSftp(sftp, ctx) {
   sftp.on('WRITE', (reqid, handleBuf, offset, data) => {
     const h = get(handleBuf);
     if (!h || h.kind !== 'file') return sftp.status(reqid, S.FAILURE);
-    const nextSize = h.append ? h.bytesWritten + data.length : Math.max(h.bytesWritten, offset + data.length);
-    if (nextSize > maxFileBytes) {
+    const nextTransfer = h.append
+      ? h.bytesWritten + data.length
+      : Math.max(h.bytesWritten, offset + data.length);
+    const nextFileSize = h.append
+      ? h.initialSize + nextTransfer
+      : Math.max(h.initialSize, offset + data.length);
+    if (nextFileSize > maxFileBytes) {
       if (!h.limitHit) {
         h.limitHit = true;
         logOp('upload', h.path, 'error', h.startedAt, { code: 'FILE_TOO_LARGE' });
@@ -351,7 +359,7 @@ function handleSftp(sftp, ctx) {
       return sftp.status(reqid, S.FAILURE);
     }
     h.fh.write(data, 0, data.length, offset).then(() => {
-      h.bytesWritten = nextSize;
+      h.bytesWritten = nextTransfer;
       sftp.status(reqid, S.OK);
     }).catch(() => sftp.status(reqid, S.FAILURE));
   });

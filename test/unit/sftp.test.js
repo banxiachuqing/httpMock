@@ -315,6 +315,27 @@ describe('SFTP 写操作与错误语义', () => {
     }
   });
 
+  it('append 到已有文件时按文件最终大小执行上限', async () => {
+    const small = await startServer({ maxFileBytes: 1024 });
+    const smallSessions = small.sessions;
+    fs.writeFileSync(path.join(root, 'append-limit.bin'), Buffer.alloc(1000));
+    const c = await connect(small.port, 'mock', 'mock');
+    const sp = await openSftp(c);
+    try {
+      await new Promise((resolve, reject) =>
+        sp.appendFile('/append-limit.bin', Buffer.alloc(10), (e) => (e ? reject(e) : resolve())));
+      expect(fs.statSync(path.join(root, 'append-limit.bin')).size).toBe(1010);
+      await expect(new Promise((resolve, reject) =>
+        sp.appendFile('/append-limit.bin', Buffer.alloc(20), (e) => (e ? reject(e) : resolve()))))
+        .rejects.toBeTruthy();
+      expect(fs.statSync(path.join(root, 'append-limit.bin')).size).toBe(1010);
+    } finally {
+      c.end();
+      for (const x of smallSessions) x.end();
+      await new Promise((r) => small.server.close(r));
+    }
+  });
+
   it('SETSTAT chmod 与 statvfs 扩展不会破坏会话', async () => {
     await writeFile('/a.txt', Buffer.from('abc'));
     await new Promise((resolve, reject) => sftp.chmod('/a.txt', 0o600, (e) => (e ? reject(e) : resolve())));
