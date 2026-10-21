@@ -80,6 +80,15 @@ export function createSftpServer({
     }
     sessions.add(client);
     client.on('close', () => sessions.delete(client));
+    // 必须挂 error 监听：ssh2 在版本头之后遇到畸形包/非 BY_APPLICATION DISCONNECT/socket 错误
+    // 会 emit('error')，无监听者时 Node 抛未捕获异常，会打挂整个 mock-tools 进程（端口隔离失效）
+    client.on('error', (err) => {
+      pushLog(logBuffer, {
+        protocol: 'sftp', port, remote, level: 'warn', source: 'sftp',
+        message: `client error: ${err?.message || err}`,
+      });
+      try { client.end(); } catch {}
+    });
 
     let username = null;
     client.on('authentication', (ctx) => {

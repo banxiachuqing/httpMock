@@ -98,4 +98,18 @@ describe('createSftpServer 认证与会话', () => {
     const third = await connect(s.port, 'mock', 'mock');
     third.end();
   });
+
+  it('畸形包不会打挂进程，之后仍可正常登录', async () => {
+    const s = await startServer();
+    server = s.server; sessions = s.sessions;
+    const bad = net.connect(s.port, '127.0.0.1');
+    await new Promise((resolve) => bad.on('connect', resolve));
+    bad.write('SSH-2.0-test\r\n');
+    bad.write(Buffer.from('garbage-garbage!'));
+    await new Promise((r) => setTimeout(r, 150));
+    bad.destroy();
+    const conn = await connect(s.port, 'mock', 'mock');
+    conn.end();
+    expect(logs.some((e) => e.level === 'warn' && /client error/.test(e.message || ''))).toBe(true);
+  });
 });
