@@ -86,15 +86,17 @@ const api = {
   async listPorts() {
     return (await fetch("/api/ports")).json();
   },
-  async createPort(port, type = "http", name = "") {
+  async createPort(port, type = "http", name = "", sftp) {
+    const body = { port, type, name };
+    if (sftp) body.sftp = sftp;
     const r = await fetch("/api/ports", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ port, type, name }),
+      body: JSON.stringify(body),
     });
-    const body = await r.json();
-    if (!r.ok) throw new Error(body.error || "创建端口失败");
-    return body;
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || "创建端口失败");
+    return json;
   },
   async updatePort(port, body) {
     const r = await fetch(`/api/ports/${port}`, {
@@ -350,6 +352,42 @@ const els = {
   newPortNumber: $("#newPortNumber"),
   newPortName: $("#newPortName"),
   newPortError: $("#newPortError"),
+  // SFTP 端口：新建弹窗凭据字段 + 详情页骨架 / 弹窗
+  viewSftpPort: $("#viewSftpPort"),
+  newPortSftpFields: $("#newPortSftpFields"),
+  newPortSftpUser: $("#newPortSftpUser"),
+  newPortSftpPass: $("#newPortSftpPass"),
+  sftpBreadcrumb: $("#sftpBreadcrumb"),
+  sftpRootPath: $("#sftpRootPath"),
+  sftpAuthWarning: $("#sftpAuthWarning"),
+  sftpList: $("#sftpList"),
+  sftpNewFile: $("#sftpNewFile"),
+  sftpNewDir: $("#sftpNewDir"),
+  sftpUploadInput: $("#sftpUploadInput"),
+  sftpRefresh: $("#sftpRefresh"),
+  sftpAuthOpen: $("#sftpAuthOpen"),
+  sftpDeletePort: $("#sftpDeletePort"),
+  sftpAuthUser: $("#sftpAuthUser"),
+  sftpAuthPass: $("#sftpAuthPass"),
+  sftpAuthShow: $("#sftpAuthShow"),
+  sftpAuthError: $("#sftpAuthError"),
+  sftpAuthSave: $("#sftpAuthSave"),
+  sftpAuthCancel: $("#sftpAuthCancel"),
+  sftpAuthModal: $("#sftpAuthModal"),
+  sftpFileModal: $("#sftpFileModal"),
+  sftpFileTitle: $("#sftpFileTitle"),
+  sftpFileText: $("#sftpFileText"),
+  sftpFileBinaryHint: $("#sftpFileBinaryHint"),
+  sftpFileError: $("#sftpFileError"),
+  sftpFileSave: $("#sftpFileSave"),
+  sftpFileCancel: $("#sftpFileCancel"),
+  sftpPromptModal: $("#sftpPromptModal"),
+  sftpPromptTitle: $("#sftpPromptTitle"),
+  sftpPromptLabel: $("#sftpPromptLabel"),
+  sftpPromptInput: $("#sftpPromptInput"),
+  sftpPromptError: $("#sftpPromptError"),
+  sftpPromptConfirm: $("#sftpPromptConfirm"),
+  sftpPromptCancel: $("#sftpPromptCancel"),
   editPortModal: $("#editPortModal"),
   editPortBackdrop: $("#editPortBackdrop"),
   editPortClose: $("#editPortClose"),
@@ -807,6 +845,7 @@ function effectiveView(route) {
     return svc ? "service" : "not-found";
   }
   if (portEntity.type === "ws") return "ws-port";
+  if (portEntity.type === "sftp") return "sftp-port";
   if (portEntity.type === "tcp" || portEntity.type === "udp" || portEntity.type === "syslog") return "capture-port";
   return "port";
 }
@@ -848,7 +887,8 @@ async function applyRoute(route) {
   document.body.dataset.view = ev === "not-found" ? "port" : ev;
   els.viewHome.hidden = ev !== "home";
   els.viewWsPort.hidden = ev !== "ws-port";
-  els.portHeader.hidden = !(ev === "port" || ev === "ws-port" || ev === "capture-port");
+  els.viewSftpPort.hidden = ev !== "sftp-port";
+  els.portHeader.hidden = !(ev === "port" || ev === "ws-port" || ev === "capture-port" || ev === "sftp-port");
   els.serviceHeader.hidden = ev !== "service";
   els.portNotFound.hidden = ev !== "not-found";
   els.sidebarPanel.hidden = ev !== "port";
@@ -858,7 +898,7 @@ async function applyRoute(route) {
   els.logsPanel.hidden = ev === "home";
 
   if (ev === "home") renderHome();
-  if (ev === "port" || ev === "ws-port" || ev === "capture-port") renderPortHeader(state, els);
+  if (ev === "port" || ev === "ws-port" || ev === "capture-port" || ev === "sftp-port") renderPortHeader(state, els);
   if (ev === "port") {
     // CodeMirror 在 hidden 容器里挂载过，显示后需要重新测量
     getEditorView()?.requestMeasure();
@@ -883,6 +923,10 @@ async function applyRoute(route) {
   if (ev === "capture-port") {
     renderLogsInitial();
   }
+  if (ev === "sftp-port") {
+    sftpDetail.render();
+    renderLogsInitial();
+  }
   if (ev === "service") {
     renderServicePage();
     renderLogsInitial();
@@ -899,6 +943,9 @@ function renderWsPortPage() {
     onChanged: refreshAll,
   });
 }
+
+// SFTP 文件浏览器：Task 12 换成本模块实现，本任务只保留骨架挂载点
+const sftpDetail = { render() {} };
 
 // service 视图的渲染由 ws-detail.js 提供
 function renderServicePage() {

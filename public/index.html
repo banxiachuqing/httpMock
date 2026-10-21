@@ -387,7 +387,90 @@
         </div>
       </div>
     </section>
+
+    <!-- SFTP 文件浏览器（骨架；文件列表逻辑见 views/sftp-detail.js） -->
+    <section class="sftp-view" id="viewSftpPort" hidden>
+      <div class="sftp-toolbar">
+        <nav class="sftp-breadcrumb" id="sftpBreadcrumb" aria-label="虚拟目录路径"></nav>
+        <div class="sftp-actions">
+          <button class="btn btn-ghost btn-sm" id="sftpNewFile">新建文件</button>
+          <button class="btn btn-ghost btn-sm" id="sftpNewDir">新建文件夹</button>
+          <label class="btn btn-ghost btn-sm" for="sftpUploadInput">上传</label>
+          <input type="file" id="sftpUploadInput" hidden />
+          <button class="btn btn-ghost btn-sm" id="sftpAuthOpen">凭据</button>
+          <button class="btn btn-ghost btn-sm" id="sftpRefresh">刷新</button>
+          <button class="btn btn-danger btn-sm" id="sftpDeletePort">删除端口</button>
+        </div>
+      </div>
+      <div class="sftp-path-hint mono" id="sftpRootPath"></div>
+      <p class="field-hint field-error" id="sftpAuthWarning" hidden>
+        当前服务绑定在非本机地址，SFTP 凭据与虚拟目录对局域网可见。
+      </p>
+      <div class="sftp-list" id="sftpList"></div>
+    </section>
   </main>
+
+  <!-- SFTP 文件编辑弹窗 -->
+  <div class="modal" id="sftpFileModal" hidden>
+    <div class="modal-backdrop" id="sftpFileBackdrop"></div>
+    <div class="modal-panel" role="dialog" aria-modal="true">
+      <div class="modal-header"><h2 class="section-label" id="sftpFileTitle">文件</h2></div>
+      <div class="modal-body">
+        <textarea id="sftpFileText" class="input mono sftp-file-text" spellcheck="false"></textarea>
+        <p class="field-hint" id="sftpFileBinaryHint" hidden></p>
+        <p class="field-hint field-error" id="sftpFileError" hidden></p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="sftpFileCancel">关闭</button>
+        <button class="btn btn-primary" id="sftpFileSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SFTP 新建/重命名输入弹窗 -->
+  <div class="modal" id="sftpPromptModal" hidden>
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel" role="dialog" aria-modal="true">
+      <div class="modal-header"><h2 class="section-label" id="sftpPromptTitle">新建</h2></div>
+      <div class="modal-body">
+        <div class="field field-wide">
+          <label for="sftpPromptInput" id="sftpPromptLabel">名称</label>
+          <input type="text" id="sftpPromptInput" class="input" autocomplete="off" />
+          <p class="field-hint field-error" id="sftpPromptError" hidden></p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="sftpPromptCancel">取消</button>
+        <button class="btn btn-primary" id="sftpPromptConfirm">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SFTP 凭据弹窗 -->
+  <div class="modal" id="sftpAuthModal" hidden>
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel" role="dialog" aria-modal="true">
+      <div class="modal-header"><h2 class="section-label">SFTP 凭据</h2></div>
+      <div class="modal-body">
+        <div class="field field-wide">
+          <label for="sftpAuthUser">用户名</label>
+          <input type="text" id="sftpAuthUser" class="input" maxlength="64" autocomplete="off" />
+          <label for="sftpAuthPass">密码</label>
+          <input type="password" id="sftpAuthPass" class="input" maxlength="128" autocomplete="new-password" />
+          <label class="toggle">
+            <input type="checkbox" id="sftpAuthShow" />
+            <span class="toggle-label">显示密码</span>
+          </label>
+          <p class="field-hint">保存后引擎会重建，现有 SFTP 会话将断开。</p>
+          <p class="field-hint field-error" id="sftpAuthError" hidden></p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="sftpAuthCancel">取消</button>
+        <button class="btn btn-primary" id="sftpAuthSave">保存</button>
+      </div>
+    </div>
+  </div>
 
   <section class="logs" id="logsPanel" data-reveal="3">
     <div class="logs-header">
@@ -616,8 +699,16 @@
             <option value="tcp">TCP 抓包</option>
             <option value="udp">UDP 抓包</option>
             <option value="syslog">Syslog 接收 (UDP)</option>
+            <option value="sftp">SFTP 文件服务</option>
           </select>
           <p class="field-hint">创建后类型不可更改。抓包/Syslog 端口只接收并记录数据，不返回响应。</p>
+        </div>
+        <div class="field field-wide" id="newPortSftpFields" hidden>
+          <label for="newPortSftpUser">SFTP 用户名</label>
+          <input type="text" id="newPortSftpUser" class="input" maxlength="64" value="mock" autocomplete="off" />
+          <label for="newPortSftpPass">SFTP 密码</label>
+          <input type="password" id="newPortSftpPass" class="input" maxlength="128" value="mock" autocomplete="new-password" />
+          <p class="field-hint">客户端必须使用该用户名/密码登录。密码明文保存在本地 data.json。</p>
         </div>
         <div class="field field-wide">
           <label for="newPortName">名称</label>
