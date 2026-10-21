@@ -1905,6 +1905,10 @@ dialog.log-detail::backdrop {
   gap: var(--s-3);
 }
 
+/* 卡片开关：勾选框是绝对定位伪元素，label 内容为空导致高度为 0（自动化判为不可见），
+   给开关一个显式尺寸，使可点击区域与可见方框一致 */
+.port-card-toggle .toggle-label { min-height: 12px; }
+
 .port-card-number {
   font-size: 22px;
   font-weight: 700;
