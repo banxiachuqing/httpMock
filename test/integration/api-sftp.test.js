@@ -59,6 +59,9 @@ describe('SFTP 文件 API', () => {
 
     const mk = await ctx.request.post('/api/sftp/2222/mkdir').send({ path: '/d' });
     expect(mk.status).toBe(200);
+    const mkAgain = await ctx.request.post('/api/sftp/2222/mkdir').send({ path: '/d' });
+    expect(mkAgain.status).toBe(400);
+    expect(mkAgain.body.code).toBe('ALREADY_EXISTS');
 
     const list = await ctx.request.get('/api/sftp/2222/files').query({ path: '/a' });
     expect(list.body.entries.map((e) => e.name)).toEqual(['c.txt']);

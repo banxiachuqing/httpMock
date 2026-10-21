@@ -88,7 +88,15 @@ export function registerSftpRoutes(app, { configStore, mockEngine }) {
     try {
       const { root } = requireSftpPort(configStore, req.params.port);
       if (typeof req.body?.path !== 'string') throw new AppError(400, 'INVALID_PATH', 'path required');
-      res.json(await mkdirVirtual(root, req.body.path));
+      try {
+        res.json(await mkdirVirtual(root, req.body.path));
+      } catch (e) {
+        // 设计约定：mkdir 目标已存在 → 400，rename 目标已存在才是 409（mapError 保持通用映射）
+        if (e instanceof SftpFsError && e.code === 'ALREADY_EXISTS') {
+          throw new AppError(400, 'ALREADY_EXISTS', e.message);
+        }
+        throw e;
+      }
     } catch (e) { next(mapError(e)); }
   });
 
