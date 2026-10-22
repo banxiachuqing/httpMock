@@ -1,4 +1,4 @@
-# Mock Tools · 本地 HTTP 模拟工具
+# Mock Tools · 本地 专业 MOCK 模拟工具
 
 > 一个带 WebUI 的本地 mock 服务。配置多个接口、启动引擎、实时看请求日志。
 > 支持浏览器模式、桌面应用（Tauri 壳 + Bun sidecar）与 MCP（AI 助手直接管理 mock）。
