@@ -40,22 +40,38 @@ function remoteOf(client) {
   return sock?.remotePort ? `${addr}:${sock.remotePort}` : String(addr);
 }
 
-// ssh2 1.17 的 ed25519 keygen 有约 1/256 概率产出畸形密钥（DER 前导 0x00 被剥离）；
-// 生成后必须用 parseKey 校验并重试，否则 new Server 会抛 "Malformed OpenSSH private key"
+// 统一处理 parseKey 的单个/数组/异常结果，只返回可交给 Server 的私钥。
+function parsePrivateKey(key) {
+  try {
+    const parsed = utils.parseKey(key);
+    const keyInfo = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (!keyInfo || typeof keyInfo.isPrivateKey !== 'function' || !keyInfo.isPrivateKey()) return null;
+    if (typeof keyInfo.getPrivatePEM !== 'function' || keyInfo.getPrivatePEM() === null) return null;
+    return keyInfo;
+  } catch {
+    return null;
+  }
+}
+
+// 生成后必须确认得到可用的 RSA 私钥；畸形结果、公钥和其他密钥类型都要重试。
+// RSA 2048 可同时协商 ssh-rsa（旧客户端）与 rsa-sha2-256/512（新客户端）。
 export function generateValidHostKey(generate = utils.generateKeyPairSync) {
   for (let i = 0; i < 8; i++) {
-    const { private: privateKey } = generate('ed25519');
-    if (!(utils.parseKey(privateKey) instanceof Error)) return privateKey;
+    const { private: privateKey } = generate('rsa', { bits: 2048 });
+    if (parsePrivateKey(privateKey)?.type === 'ssh-rsa') return privateKey;
   }
-  throw new Error('failed to generate a valid ed25519 host key');
+  throw new Error('failed to generate a valid RSA host key');
 }
 
 function loadOrCreateHostKeySync(hostKeyPath, logBuffer, port) {
+  let migrating = false;
   try {
     const key = fsSync.readFileSync(hostKeyPath, 'utf8');
-    // 用 ssh2 自己的解析器校验，避免「含 PRIVATE KEY 字样但实际不可用」的文件在 Server 构造时崩溃。
-    if (!(utils.parseKey(key) instanceof Error)) return key;
-    throw new Error('invalid host key file');
+    // 无效内容、公钥和其它不可用作主机私钥的结果统一重建，避免 Server 构造时崩溃。
+    const keyInfo = parsePrivateKey(key);
+    if (!keyInfo) throw new Error('invalid host key file');
+    if (keyInfo.type === 'ssh-rsa') return key;
+    migrating = true;
   } catch (e) {
     if (e.code !== 'ENOENT') {
       // 带 protocol 才能在协议过滤（sftp）下与其它 sftp 告警一致地显示正文
@@ -70,6 +86,12 @@ function loadOrCreateHostKeySync(hostKeyPath, logBuffer, port) {
   fsSync.writeFileSync(hostKeyPath, privateKey, { mode: 0o600 });
   // writeFileSync 的 mode 仅在创建文件时生效；损坏场景下原文件已存在，会沿用旧权限，故强制收紧。
   fsSync.chmodSync(hostKeyPath, 0o600);
+  if (migrating) {
+    pushLog(logBuffer, {
+      protocol: 'sftp', port, level: 'info', source: 'sftp', event: 'host_key_migrated',
+      message: 'host key 已迁移为 RSA 以兼容 ssh-rsa，主机指纹已变化',
+    });
+  }
   return privateKey;
 }
 

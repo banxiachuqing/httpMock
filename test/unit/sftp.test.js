@@ -34,15 +34,40 @@ function startServer(opts = {}) {
   });
 }
 
-function connect(port, username, password) {
+function connect(port, username, password, extra = {}) {
   return new Promise((resolve, reject) => {
     const conn = new Client();
     const timer = setTimeout(() => reject(new Error('connect timeout')), 3000);
     conn.on('ready', () => { clearTimeout(timer); resolve(conn); })
       .on('error', (e) => { clearTimeout(timer); reject(e); })
-      .connect({ host: '127.0.0.1', port, username, password, readyTimeout: 3000 });
+      .connect({ host: '127.0.0.1', port, username, password, readyTimeout: 3000, ...extra });
   });
 }
+
+function privateKeyInfo(key) {
+  const parsed = utils.parseKey(key);
+  return Array.isArray(parsed) ? parsed[0] : parsed;
+}
+
+function privateKeyType(key) {
+  return privateKeyInfo(key)?.type;
+}
+
+// ssh2 1.17 的 ed25519 生成器有小概率产出畸形密钥；测试必须预置有效旧密钥，
+// 否则验证的会从「有效密钥迁移」随机变成「损坏密钥重建」。
+function generateValidEd25519Key() {
+  for (let i = 0; i < 8; i++) {
+    const key = utils.generateKeyPairSync('ed25519').private;
+    const info = privateKeyInfo(key);
+    if (info?.type === 'ssh-ed25519' && info.isPrivateKey()) return key;
+  }
+  throw new Error('failed to prepare a valid ed25519 test key');
+}
+
+// openssh-key-v1 + cipher/kdf=none + keyCount=0；ssh2 1.17 对它返回 undefined 而非 Error。
+const MALFORMED_ZERO_KEY_OPENSSH = '-----BEGIN OPENSSH PRIVATE KEY-----\n'
+  + 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAA\n'
+  + '-----END OPENSSH PRIVATE KEY-----';
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'sftp-srv-'));
@@ -67,6 +92,49 @@ describe('createSftpServer 认证与会话', () => {
     server = b.server; sessions = b.sessions;
     expect(fs.readFileSync(hostKeyPath, 'utf8')).toBe(first);
     expect(b.sessions.size).toBe(0);
+  });
+
+  it('已有 ed25519 主机密钥自动迁移为 RSA，并在重建时复用', async () => {
+    const oldKey = generateValidEd25519Key();
+    fs.writeFileSync(hostKeyPath, oldKey, { mode: 0o600 });
+
+    const a = await startServer();
+    server = a.server; sessions = a.sessions;
+    const migrated = fs.readFileSync(hostKeyPath, 'utf8');
+    expect(migrated).not.toBe(oldKey);
+    expect(privateKeyType(migrated)).toBe('ssh-rsa');
+    expect(logs.filter((e) => e.event === 'host_key_migrated')).toHaveLength(1);
+
+    for (const c of sessions) c.end();
+    await new Promise((r) => server.close(r));
+    const b = await startServer();
+    server = b.server; sessions = b.sessions;
+    expect(fs.readFileSync(hostKeyPath, 'utf8')).toBe(migrated);
+    expect(logs.filter((e) => e.event === 'host_key_migrated')).toHaveLength(1);
+  });
+
+  it('存量 RSA 公钥不是可用主机私钥，应告警并重建', async () => {
+    const privateKey = generateValidHostKey();
+    const publicKey = `ssh-rsa ${privateKeyInfo(privateKey).getPublicSSH().toString('base64')}`;
+    fs.writeFileSync(hostKeyPath, publicKey, { mode: 0o600 });
+
+    const s = await startServer();
+    server = s.server; sessions = s.sessions;
+    expect(fs.readFileSync(hostKeyPath, 'utf8')).not.toBe(publicKey);
+    expect(privateKeyType(fs.readFileSync(hostKeyPath, 'utf8'))).toBe('ssh-rsa');
+    expect(logs.some((e) => e.level === 'warn' && /host key 无效/.test(e.message || ''))).toBe(true);
+  });
+
+  it.each(['ssh-rsa', 'rsa-sha2-256', 'rsa-sha2-512'])('只允许 %s 主机密钥算法的客户端可完成握手与密码认证', async (algorithm) => {
+    const s = await startServer();
+    server = s.server; sessions = s.sessions;
+    const conn = await connect(s.port, 'mock', 'mock', {
+      algorithms: { serverHostKey: [algorithm] },
+    });
+    conn.end();
+    expect(logs.find((e) => e.event === 'auth')).toMatchObject({
+      protocol: 'sftp', username: 'mock', status: 'ok',
+    });
   });
 
   it('正确凭据登录成功并记 auth 日志', async () => {
@@ -148,7 +216,30 @@ describe('createSftpServer 认证与会话', () => {
     expect(logs.some((e) => e.event === 'session_rejected' || /client error/.test(e.message || ''))).toBe(true);
   });
 
-  it('跳过 ssh2 生成的畸形 ed25519 密钥并重试', () => {
+  it('生成器返回有效非 RSA 私钥时仍重试直到得到 RSA', () => {
+    const ed25519Key = generateValidEd25519Key();
+    const rsaKey = generateValidHostKey();
+    let calls = 0;
+    const key = generateValidHostKey(() => {
+      calls += 1;
+      return { private: calls === 1 ? ed25519Key : rsaKey };
+    });
+    expect(calls).toBe(2);
+    expect(privateKeyType(key)).toBe('ssh-rsa');
+  });
+
+  it('parseKey 返回非 Error 的畸形结果时仍重试', () => {
+    const rsaKey = generateValidHostKey();
+    let calls = 0;
+    const key = generateValidHostKey(() => {
+      calls += 1;
+      return { private: calls === 1 ? MALFORMED_ZERO_KEY_OPENSSH : rsaKey };
+    });
+    expect(calls).toBe(2);
+    expect(privateKeyType(key)).toBe('ssh-rsa');
+  });
+
+  it('跳过 ssh2 生成的畸形 RSA 主机密钥并重试', () => {
     const real = { private: generateValidHostKey() };
     let calls = 0;
     const fake = () => {
@@ -161,10 +252,11 @@ describe('createSftpServer 认证与会话', () => {
     const key = generateValidHostKey(fake);
     expect(calls).toBe(2);
     expect(utils.parseKey(key)).not.toBeInstanceOf(Error);
+    expect(privateKeyType(key)).toBe('ssh-rsa');
   });
 
   it('连续畸形密钥超过重试上限时抛错', () => {
-    expect(() => generateValidHostKey(() => ({ private: 'broken' }))).toThrow(/valid ed25519/);
+    expect(() => generateValidHostKey(() => ({ private: 'broken' }))).toThrow(/valid RSA/);
   });
 });
 

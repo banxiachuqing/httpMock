@@ -118,7 +118,7 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 | `src/path-pattern.js` | HTTP path 段级通配：编译/匹配（回溯）/具体度排序/pattern 校验 | 纯函数无状态；`*` 单段、`**` 跨段（含零段）；`validatePattern` 供 api.js 抛 `INVALID_PATH` |
 | `src/capture.js` | TCP/UDP 抓包数据平面（`node:net`/`node:dgram`） | TCP 空闲 200ms 聚合成一条日志、断连 flush、`maxBodyBytes` 截断、连接上限 200；UDP 一 datagram 一条；**纯抓包不响应**；connect/disconnect 落事件日志；可选 `protocol`/`parse` 参数给 syslog 等协议复用（同 socket 不同解析层） |
 | `src/syslog.js` | Syslog 解析器（RFC 3164 / 5424） | 纯函数 `parseSyslog(buf)`；PRI 后 `/^1 /` 判 5424 否则 3164；解析失败兜底 raw；全程 try/catch 不抛错；导出 SEVERITY_NAMES / FACILITY_NAMES（RFC 5424 §6.2.1 表） |
-| `src/sftp.js` | SFTP 服务端：SSH 握手、固定账号密码认证、sftp subsystem、文件操作分派、会话跟踪、关键操作日志 | 仅接受 password 认证；主机密钥持久化在 `<storage>/sftp/host_key`；每端口最多 50 个并发会话 |
+| `src/sftp.js` | SFTP 服务端：SSH 握手、固定账号密码认证、sftp subsystem、文件操作分派、会话跟踪、关键操作日志 | 仅接受 password 认证；RSA 2048 主机密钥持久化在 `<storage>/sftp/host_key`，支持 `ssh-rsa` / `rsa-sha2-256` / `rsa-sha2-512`，旧 ed25519 密钥启动时自动迁移；每端口最多 50 个并发会话 |
 | `src/sftp-fs.js` | SFTP 虚拟文件系统：路径归一化/路径监狱、列表、读写、目录操作 | 纯 Node fs，无协议依赖；SFTP 与 REST 共用；单文件上限 64 MiB |
 | `src/log-buffer.js` | 500 条环形 + `subscribe(fn)` fan-out | `push()` 同步通知所有订阅者 |
 | `src/sse.js` | SSE helper + 客户端集合 | `sseMiddleware()` 返回 `{clients, handler}`；不调用 `next()` |
