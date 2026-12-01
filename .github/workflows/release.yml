@@ -107,13 +107,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             sidecar_artifact: mockserver-mac-arm64
             triple: aarch64-apple-darwin
             bundles: dmg
             asset_name: mac-arm64
           # macos-13 (Intel) runner 排队过长，x64 腿在 arm64 runner 上交叉编译
-          - os: macos-14
+          - os: macos-15
             sidecar_artifact: mockserver-mac-x64
             triple: x86_64-apple-darwin
             bundles: dmg
