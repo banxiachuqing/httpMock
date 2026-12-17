@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ConfigStore } from '../../src/config-store.js';
+import { MockEngine } from '../../src/mock-engine.js';
 import { buildApp } from '../helpers/test-server.js';
 import { tempDir } from '../helpers/temp-dir.js';
 
@@ -112,5 +113,25 @@ describe('SFTP 文件 API', () => {
     const meta = await ctx.request.get('/api/sftp/2223/meta');
     expect(meta.status).toBe(200);
     expect(meta.body.username).toBe('mock');
+  });
+});
+
+describe('SFTP meta — 局域网开关', () => {
+  it('allowLan 开启后 meta.host 为 0.0.0.0（SFTP 页据此显示局域网可见提示）', async () => {
+    const engine = new MockEngine({ logBuffer: { push() {} }, configStore: store });
+    const withEngine = buildApp({
+      storagePath: dir.path,
+      configStore: store,
+      logBuffer: { push: () => {}, subscribe: () => () => {} },
+      mockEngine: engine,
+    });
+    try {
+      expect((await withEngine.request.get('/api/sftp/2222/meta')).body.host).toBe('127.0.0.1');
+      const r = await withEngine.request.patch('/api/config').send({ settings: { allowLan: true } });
+      expect(r.status).toBe(200);
+      expect((await withEngine.request.get('/api/sftp/2222/meta')).body.host).toBe('0.0.0.0');
+    } finally {
+      await engine.stop();
+    }
   });
 });

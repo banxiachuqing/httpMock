@@ -24,6 +24,13 @@ import {
 
 const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 
+// 「仅本机」语义的启动地址：设置「允许局域网访问」只放宽这一类，显式指定的其他地址原样保留
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+// 局域网开关打开时的 mock 端口绑定地址（所有网卡）
+const LAN_BIND_HOST = '0.0.0.0';
+// 监听所有网卡的启动地址（含 IPv6 通配），启动提示据此判断「mock 端口已对局域网开放」
+export const ALL_INTERFACE_HOSTS = new Set(['0.0.0.0', '::']);
+
 // 日志条目 body 预览上限：防止大请求体（最多 maxBodyBytes=4MB）随日志经 SSE 无限放大内存
 const MAX_LOG_PREVIEW_BYTES = 8192;
 
@@ -136,17 +143,23 @@ function bindOrFail(socket, port, host) {
 export class MockEngine {  /**
    * @param {object} opts
    * @param {{ push: (e: object) => void }} opts.logBuffer
-   * @param {string} [opts.bindHost='127.0.0.1']
+   * @param {string} [opts.bindHost='127.0.0.1'] 启动地址（启动参数 / MOCK_HOST）；实际绑定地址见 `bindHost` getter
    * @param {{ config: { settings: { maxBodyBytes?: number } } }} [opts.configStore]
    */
   constructor({ logBuffer, bindHost = '127.0.0.1', configStore }) {
     this.logBuffer = logBuffer;
-    this.bindHost = bindHost;
+    this.baseHost = bindHost;
     this.configStore = configStore;
     this.servers = new Map();
     this.statuses = new Map();
     this.running = false;  // 引擎是否处于运行意图（start 置真 / stop 置假；供 API 门控即时同步）
     this._op = Promise.resolve(); // start/stop 互斥队列：后到者排队，先到者完全结束后才执行
+  }
+
+  /** mock 端口实际绑定地址，每次读取实时求值：设置「允许局域网访问」开启且启动地址为回环时放宽到 0.0.0.0 */
+  get bindHost() {
+    if (this.configStore?.config?.settings?.allowLan !== true) return this.baseHost;
+    return LOOPBACK_HOSTS.has(this.baseHost) ? LAN_BIND_HOST : this.baseHost;
   }
 
   // 引擎操作（start/stop）互斥串行。背景：runtime/stop 与配置变更触发的

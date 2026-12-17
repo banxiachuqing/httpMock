@@ -1,30 +1,18 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import os from 'node:os';
 import fs from 'node:fs/promises';
 import express from 'express';
 import open from 'open';
 import { ConfigStore } from './src/config-store.js';
 import { LogBuffer } from './src/log-buffer.js';
-import { MockEngine } from './src/mock-engine.js';
+import { MockEngine, ALL_INTERFACE_HOSTS } from './src/mock-engine.js';
 import { createApi } from './src/api.js';
 import { getVersion } from './src/version.js';
 import { defaultStoragePath, ensureDir } from './src/paths.js';
+import { listLocalIPv4s } from './src/network.js';
 import { startParentWatchdog } from './src/parent-watchdog.js';
 
 const __dirname = process.env.MOCK_SERVER_DIR || path.dirname(fileURLToPath(import.meta.url));
-
-// Detect non-loopback IPv4 addresses for LAN access hints
-function listLocalIPv4s() {
-  const ifaces = os.networkInterfaces();
-  const out = [];
-  for (const [name, list] of Object.entries(ifaces)) {
-    for (const i of list || []) {
-      if (i.family === 'IPv4' && !i.internal) out.push({ name, address: i.address });
-    }
-  }
-  return out;
-}
 
 export async function startServer({ storagePath, uiPort, openBrowser = true, host, publicPath, desktop = false } = {}) {
   // Resolve bind host: param > MOCK_HOST env > 127.0.0.1
@@ -98,20 +86,30 @@ export async function startServer({ storagePath, uiPort, openBrowser = true, hos
 
   // Print connection hints
   console.log(`[mock-server] WebUI bound to http://${finalHost}:${port}`);
+  const lanIps = listLocalIPv4s();
+  const mockOnAllInterfaces = ALL_INTERFACE_HOSTS.has(mockEngine.bindHost);
   if (finalHost === '127.0.0.1') {
     console.log('[mock-server]   → accessible at: http://127.0.0.1:' + port);
-    const ips = listLocalIPv4s();
-    if (ips.length > 0) {
+    // mock 端口已因开关/通配启动地址对局域网开放时，不再打印「无法访问」的自相矛盾提示
+    if (lanIps.length > 0 && !mockOnAllInterfaces) {
       console.log('[mock-server]   → other devices on your LAN cannot reach 127.0.0.1.');
-      console.log('[mock-server]   → to allow LAN access, restart with: MOCK_HOST=0.0.0.0 pnpm start');
-      for (const { name, address } of ips) {
+      console.log('[mock-server]   → to let other devices reach your mock ports, turn on "允许局域网访问" in Settings');
+      console.log('[mock-server]     or restart with: MOCK_HOST=0.0.0.0 pnpm start (exposes the WebUI too)');
+      for (const { name, address } of lanIps) {
         console.log(`[mock-server]     (your ${name}: ${address})`);
       }
     }
   } else {
     console.log('[mock-server]   → accessible at: http://' + finalHost + ':' + port);
-    for (const { name, address } of listLocalIPv4s()) {
+    for (const { name, address } of lanIps) {
       console.log(`[mock-server]     also: http://${address}:${port}  (${name})`);
+    }
+  }
+  // mock 端口监听在所有网卡时（设置开关或通配启动地址），列出其他设备可用的地址
+  if (mockOnAllInterfaces && lanIps.length > 0) {
+    console.log('[mock-server]   → mock ports listen on all interfaces; other devices on your LAN can reach them at:');
+    for (const { name, address } of lanIps) {
+      console.log(`[mock-server]     http://${address}:<mock port>  (${name})`);
     }
   }
 

@@ -159,6 +159,7 @@ export function createSftpDetailView({ els, state, api, refreshAll }) {
     try {
       const meta = await api.getSftpMeta(port());
       els.sftpRootPath.textContent = `虚拟目录：${meta.rootPath}`;
+      // 回环列表与 src/mock-engine.js 的 LOOPBACK_HOSTS 口径一致：非回环绑定（含 0.0.0.0）即显示局域网可见提示
       els.sftpAuthWarning.hidden = ['127.0.0.1', 'localhost', '::1'].includes(meta.host);
       const data = await api.listSftpFiles(port(), path);
       currentPath = data.path;

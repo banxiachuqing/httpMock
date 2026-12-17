@@ -46,6 +46,9 @@ const api = {
       })
     ).json();
   },
+  async getLanAddresses() {
+    return (await fetch("/api/lan-addresses")).json();
+  },
   async listEndpoints() {
     return (await fetch("/api/endpoints")).json();
   },
@@ -354,6 +357,9 @@ const els = {
   storagePath: $("#storagePath"),
   uiPort: $("#uiPort"),
   maxBody: $("#settingsMaxBody"),
+  lanToggle: $("#settingsLan"),
+  lanExample: $("#settingsLanExample"),
+  lanAddrs: $("#settingsLanAddrs"),
   mcpToggle: $("#settingsMcp"),
   mcpExample: $("#settingsMcpExample"),
   mcpUrl: $("#settingsMcpUrl"),
@@ -1768,8 +1774,10 @@ function openSettings() {
   els.theme.value = state.config.settings.theme ?? "system";
   els.maxBody.value = state.config.settings.maxBodyBytes ?? 4194304;
   els.maxBodyHint.textContent = formatBytes(Number(els.maxBody.value));
+  els.lanToggle.checked = state.config.settings.allowLan === true;
   els.mcpToggle.checked = state.config.settings.mcpEnabled === true;
   syncMcpExample();
+  syncLanExample();
   els.settingsModal.hidden = false;
 }
 function closeSettings() {
@@ -1789,6 +1797,25 @@ function syncMcpExample() {
     2,
   );
 }
+// 开关开启后在下方列出本机局域网地址，给用户填到其他设备的调用地址里（做法参照 syncMcpExample）
+async function syncLanExample() {
+  const on = els.lanToggle.checked;
+  els.lanExample.hidden = !on;
+  if (!on) return;
+  els.lanAddrs.textContent = "正在获取…";
+  let addresses;
+  try {
+    ({ addresses } = await api.getLanAddresses());
+  } catch {
+    addresses = null;
+  }
+  if (!els.lanToggle.checked) return; // 等待期间用户已把开关关掉，不覆盖界面
+  els.lanAddrs.textContent = !addresses
+    ? "局域网地址获取失败，请刷新页面重试"
+    : addresses.length
+      ? addresses.map((a) => `${a.address}（${a.name}）`).join("、")
+      : "未检测到局域网地址（本机可能未接入网络）";
+}
 async function saveSettings() {
   const newMax = Number(els.maxBody.value);
   if (!Number.isInteger(newMax) || newMax < 1) {
@@ -1806,10 +1833,12 @@ async function saveSettings() {
     maxBodyBytes: newMax,
     theme: els.theme.value,
     mcpEnabled: els.mcpToggle.checked,
+    allowLan: els.lanToggle.checked,
   });
   state.config = await api.getConfig();
   applyTheme(state.config.settings.theme ?? "system");
   closeSettings();
+  await refreshRuntimeStatus(); // 开关变化会触发 mock 端口重监听，立即刷新状态不等 5 秒轮询
   flash(needsRestart ? "已保存 · 重启后生效" : "已保存 · 立即生效", "green");
 }
 
@@ -1857,6 +1886,7 @@ els.settingsClose.addEventListener("click", closeSettings);
 els.settingsCancel.addEventListener("click", closeSettings);
 els.settingsSave.addEventListener("click", saveSettings);
 els.mcpToggle.addEventListener("change", syncMcpExample);
+els.lanToggle.addEventListener("change", syncLanExample);
 els.mcpCopy.addEventListener("click", () => {
   navigator.clipboard
     .writeText(els.mcpSnippet.textContent)

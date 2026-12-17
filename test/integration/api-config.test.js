@@ -1,7 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import http from 'node:http';
 import { ConfigStore } from '../../src/config-store.js';
+import { MockEngine } from '../../src/mock-engine.js';
+import { LogBuffer } from '../../src/log-buffer.js';
 import { buildApp } from '../helpers/test-server.js';
 import { tempDir } from '../helpers/temp-dir.js';
 
@@ -130,5 +133,152 @@ describe('GET /api/config — services wsdl strip', () => {
     expect(svc.hasWsdl).toBe(true);
     // 存储层仍是完整 wsdl
     expect(store.config.services.find((s) => s.path === '/ws/U').wsdl).toContain('targetNamespace="urn:u"');
+  });
+});
+
+describe('PATCH /api/config — allowLan', () => {
+  it('接受布尔值并持久化（重新加载后仍为 true）', async () => {
+    const r = await ctx.request.patch('/api/config').send({ settings: { allowLan: true } });
+    expect(r.status).toBe(200);
+    expect(r.body.settings.allowLan).toBe(true);
+    expect(store.config.settings.allowLan).toBe(true);
+    const reloaded = new ConfigStore({ storagePath: dir.path });
+    await reloaded.load();
+    expect(reloaded.config.settings.allowLan).toBe(true);
+  });
+
+  it('拒绝非布尔值 400 INVALID_VALUE', async () => {
+    for (const bad of ['yes', 1, null, [], {}]) {
+      const r = await ctx.request.patch('/api/config').send({ settings: { allowLan: bad } });
+      expect(r.status, `value ${JSON.stringify(bad)}`).toBe(400);
+      expect(r.body.code, `value ${JSON.stringify(bad)}`).toBe('INVALID_VALUE');
+    }
+  });
+
+  it('新配置不含 allowLan（缺省即关闭），不改 schema 版本', async () => {
+    const cfg = await ctx.request.get('/api/config');
+    expect(cfg.body.settings.allowLan).toBeUndefined();
+    expect(cfg.body.version).toBe(3);
+  });
+
+  it('未传 allowLan 的保存保持原值', async () => {
+    await ctx.request.patch('/api/config').send({ settings: { allowLan: true } });
+    const r = await ctx.request.patch('/api/config').send({ settings: { theme: 'light' } });
+    expect(r.body.settings.allowLan).toBe(true);
+    expect(r.body.settings.theme).toBe('light');
+  });
+});
+
+describe('PATCH /api/config — allowLan 联动引擎', () => {
+  const PORT = 19170;
+  let rtDir, rtStore, rtEngine, rtCtx;
+
+  beforeEach(async () => {
+    rtDir = tempDir('mock-lan-rt-');
+    rtStore = new ConfigStore({ storagePath: rtDir.path });
+    await rtStore.load();
+    rtEngine = new MockEngine({ logBuffer: new LogBuffer(10), configStore: rtStore });
+    rtCtx = buildApp({
+      storagePath: rtDir.path,
+      configStore: rtStore,
+      logBuffer: { push: () => {}, subscribe: () => () => {} },
+      mockEngine: rtEngine,
+    });
+    await rtCtx.request.post('/api/endpoints').send({ port: PORT, method: 'GET', path: '/a', statusCode: 200, response: { ok: 1 } });
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rtEngine.stop();
+    rtDir.cleanup();
+  });
+
+  const boundAddress = () => rtEngine.servers.get(PORT).server.address().address;
+
+  it('引擎运行中打开开关 → 立即重监听到 0.0.0.0', async () => {
+    await rtCtx.request.post('/api/runtime/start');
+    expect(boundAddress()).toBe('127.0.0.1');
+    const r = await rtCtx.request.patch('/api/config').send({ settings: { allowLan: true } });
+    expect(r.status).toBe(200);
+    expect(boundAddress()).toBe('0.0.0.0');
+    expect(rtEngine.running).toBe(true);
+  });
+
+  it('引擎运行中关闭开关 → 回到 127.0.0.1', async () => {
+    await rtCtx.request.patch('/api/config').send({ settings: { allowLan: true } });
+    await rtCtx.request.post('/api/runtime/start');
+    expect(boundAddress()).toBe('0.0.0.0');
+    await rtCtx.request.patch('/api/config').send({ settings: { allowLan: false } });
+    expect(boundAddress()).toBe('127.0.0.1');
+  });
+
+  it('开关值未变的保存不触发重监听（不掐断 SFTP/TCP 连接）', async () => {
+    await rtCtx.request.patch('/api/config').send({ settings: { allowLan: true } });
+    await rtCtx.request.post('/api/runtime/start');
+    const spy = vi.spyOn(rtEngine, 'start');
+    // 设置面板每次保存都会带上全部字段
+    await rtCtx.request.patch('/api/config').send({ settings: { allowLan: true, theme: 'light', maxBodyBytes: 1024 } });
+    expect(spy).not.toHaveBeenCalled();
+    await rtCtx.request.patch('/api/config').send({ settings: { allowLan: false } });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('缺省（从未设置）→ 首次保存 allowLan:false 不触发重监听', async () => {
+    await rtCtx.request.post('/api/runtime/start');
+    const spy = vi.spyOn(rtEngine, 'start');
+    const r = await rtCtx.request.patch('/api/config').send({ settings: { allowLan: false } });
+    expect(r.status).toBe(200);
+    expect(spy).not.toHaveBeenCalled();
+    expect(boundAddress()).toBe('127.0.0.1');
+  });
+
+  it('关→关 的保存同样不触发重监听', async () => {
+    await rtCtx.request.patch('/api/config').send({ settings: { allowLan: false } });
+    await rtCtx.request.post('/api/runtime/start');
+    const spy = vi.spyOn(rtEngine, 'start');
+    const r = await rtCtx.request.patch('/api/config').send({ settings: { allowLan: false, theme: 'dark' } });
+    expect(r.status).toBe(200);
+    expect(spy).not.toHaveBeenCalled();
+    expect(boundAddress()).toBe('127.0.0.1');
+  });
+
+  it('引擎未运行时切换：不启动引擎，下次启动按新地址监听', async () => {
+    const r = await rtCtx.request.patch('/api/config').send({ settings: { allowLan: true } });
+    expect(r.status).toBe(200);
+    expect(rtEngine.running).toBe(false);
+    await rtCtx.request.post('/api/runtime/start');
+    expect(boundAddress()).toBe('0.0.0.0');
+  });
+
+  it('迁移存储目录的同时切换开关，同样联动重监听', async () => {
+    await rtCtx.request.post('/api/runtime/start');
+    const target = tempDir('mock-lan-target-');
+    try {
+      const r = await rtCtx.request.patch('/api/config').send({ settings: { storagePath: target.path, allowLan: true } });
+      expect(r.status).toBe(200);
+      expect(boundAddress()).toBe('0.0.0.0');
+    } finally {
+      target.cleanup();
+    }
+  });
+
+  it('重绑到 0.0.0.0 失败（端口被占）时：开关值照常保存，端口标记失败，其他端口不受影响', async () => {
+    const blockedPort = 19171;
+    // 占住 0.0.0.0 上的该端口：开关打开后的 0.0.0.0 绑定在各平台都会失败
+    // （回环绑定在 macOS 上可与它并存，不影响本用例）
+    const blocker = http.createServer();
+    await new Promise((resolve) => blocker.listen(blockedPort, '0.0.0.0', resolve));
+    try {
+      await rtCtx.request.post('/api/endpoints').send({ port: blockedPort, method: 'GET', path: '/b', statusCode: 200, response: { ok: 1 } });
+      await rtCtx.request.post('/api/runtime/start');
+      const r = await rtCtx.request.patch('/api/config').send({ settings: { allowLan: true } });
+      expect(r.status).toBe(200);
+      expect(r.body.settings.allowLan).toBe(true);
+      expect(rtStore.config.settings.allowLan).toBe(true);
+      expect(rtEngine.getStatus()[blockedPort]).toEqual({ state: 'failed', reason: 'EADDRINUSE' });
+      expect(boundAddress()).toBe('0.0.0.0');
+    } finally {
+      await new Promise((res) => blocker.close(res));
+    }
   });
 });

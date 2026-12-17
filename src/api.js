@@ -5,6 +5,7 @@ import { AppError, toErrorResponse, statusFor } from './errors.js';
 import { sseMiddleware, broadcast } from './sse.js';
 import { syncMockEngine } from './mock-engine.js';
 import { isValidStoragePath } from './paths.js';
+import { listLocalIPv4s } from './network.js';
 import { validatePattern } from './path-pattern.js';
 import { nextPortName } from './port-name.js';
 import { findOccupier, forceFreePort } from './port-occupier.js';
@@ -44,6 +45,7 @@ function applyConfigSettings(cfg, settings) {
   if (settings.maxBodyBytes !== undefined) cfg.settings.maxBodyBytes = settings.maxBodyBytes;
   if (settings.theme !== undefined) cfg.settings.theme = settings.theme;
   if (settings.mcpEnabled !== undefined) cfg.settings.mcpEnabled = settings.mcpEnabled === true;
+  if (settings.allowLan !== undefined) cfg.settings.allowLan = settings.allowLan === true;
   return cfg;
 }
 
@@ -124,6 +126,9 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
   // Health
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
+  // 局域网地址：设置面板「允许局域网访问」开启时展示，即其他设备访问 mock 端口该用的地址
+  app.get('/api/lan-addresses', (_req, res) => res.json({ addresses: listLocalIPv4s() }));
+
   // SSE
   app.get('/events', (req, res) => sse.handler(req, res));
 
@@ -146,6 +151,9 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
       if (settings.mcpEnabled !== undefined && typeof settings.mcpEnabled !== 'boolean') {
         throw new AppError(400, 'INVALID_VALUE', 'mcpEnabled must be a boolean');
       }
+      if (settings.allowLan !== undefined && typeof settings.allowLan !== 'boolean') {
+        throw new AppError(400, 'INVALID_VALUE', 'allowLan must be a boolean');
+      }
       if (settings.uiPort !== undefined) {
         const up = Number(settings.uiPort);
         if (!Number.isInteger(up) || up < 1 || up > 65535) {
@@ -153,6 +161,7 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
         }
         settings.uiPort = up;
       }
+      const lanWasOn = configStore.config.settings.allowLan === true;
       // storagePath 分两种情况：未变更（前端每次保存都会带上该字段）→ 普通保存；
       // 真正迁移目录 → 校验目标无 data.json 后 拷贝→写新路径→删旧文件（失败回滚）
       const migrating = settings.storagePath !== undefined
@@ -188,6 +197,12 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
         try { await fs.unlink(oldFile); } catch {}
       } else {
         await configStore.update((cfg) => applyConfigSettings(cfg, settings));
+      }
+      // 局域网开关变化 → 运行中的 mock 端口按新绑定地址重监听（未运行则下次启动生效）。
+      // 仅值变化时联动：设置面板每次保存都带全部字段，无谓重绑会掐断 SFTP/TCP 连接；
+      // 引擎未运行时 syncMockEngine 自行跳过。
+      if ((configStore.config.settings.allowLan === true) !== lanWasOn) {
+        await syncMockEngine(mockEngine, configStore);
       }
       notifyConfigChange();
       res.json(publicConfig(configStore.config));
