@@ -59,10 +59,12 @@ pnpm sidecar:prepare        # 只重建 src-tauri/binaries/ 下的 sidecar
 ```
 
 **环境变量**（`server.js` 接受）：
-- `MOCK_HOST` — bind host（默认 `127.0.0.1`，LAN 访问用 `0.0.0.0`）
+- `MOCK_HOST` — bind host（默认 `127.0.0.1`；设为 `0.0.0.0` 会连管理界面一起对局域网开放，只让 mock 端口对外请用设置开关 `settings.allowLan`）
 - `MOCK_SERVER_DIR` — 编译产物的资源根目录（`launcher.js` 自动注入；dev 不需要）
 
 请求体大小上限（`settings.maxBodyBytes`，默认 4 MiB）由 Settings 面板运行时配置，mock-engine 每次请求实时读取；不再用环境变量。
+
+局域网访问（`settings.allowLan`，可选布尔、缺省关闭）由 Settings 面板开关配置：开启且启动地址为回环（`127.0.0.1` / `localhost` / `::1`）时 mock 端口绑定 `0.0.0.0`，管理界面监听地址不变；`PATCH /api/config` 仅在开关值变化时经 `syncMockEngine` 重监听，保存即生效。面板开启后经 `GET /api/lan-addresses` 展示本机局域网地址。
 
 ## 版本号一致性（发版约定）
 
@@ -114,7 +116,7 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 |---|---|---|
 | `server.js` | 进程入口、端口回退（+50 探测）、bind host 解析、自动开浏览器 | `__dirname` 接受 `MOCK_SERVER_DIR`（编译模式用） |
 | `src/config-store.js` | `data.json` 持久化、原子写、损坏文件轮转（max 5）、唯一性校验 | `update(mutator)` 是唯一写入入口；`checkUniqueness(endpoints, excludeId)` 校验 `(port, method, path)` |
-| `src/mock-engine.js` | 每端口 `http.createServer`，按 `port|method|path` 路由（经 `path-pattern.js` 两路分发：字面 path 走 exact Map，通配 path 走预排序通配桶）；按 `port.type` 派发 http/ws/tcp/udp | `start(endpoints, ports, services)`：ports 列表模式下只绑定启用端口、空端口也绑定（404）；**端口隔离**：一个端口 EADDRINUSE 不影响其他端口；`getStatus()` 返回 `{port: {state, reason?}}` |
+| `src/mock-engine.js` | 每端口 `http.createServer`，按 `port|method|path` 路由（经 `path-pattern.js` 两路分发：字面 path 走 exact Map，通配 path 走预排序通配桶）；按 `port.type` 派发 http/ws/tcp/udp | `start(endpoints, ports, services)`：ports 列表模式下只绑定启用端口、空端口也绑定（404）；**端口隔离**：一个端口 EADDRINUSE 不影响其他端口；`getStatus()` 返回 `{port: {state, reason?}}`；mock 端口实际绑定地址由 getter `bindHost` 按 `settings.allowLan` 实时求值，启动地址存 `baseHost` |
 | `src/path-pattern.js` | HTTP path 段级通配：编译/匹配（回溯）/具体度排序/pattern 校验 | 纯函数无状态；`*` 单段、`**` 跨段（含零段）；`validatePattern` 供 api.js 抛 `INVALID_PATH` |
 | `src/capture.js` | TCP/UDP 抓包数据平面（`node:net`/`node:dgram`） | TCP 空闲 200ms 聚合成一条日志、断连 flush、`maxBodyBytes` 截断、连接上限 200；UDP 一 datagram 一条；**纯抓包不响应**；connect/disconnect 落事件日志；可选 `protocol`/`parse` 参数给 syslog 等协议复用（同 socket 不同解析层） |
 | `src/syslog.js` | Syslog 解析器（RFC 3164 / 5424） | 纯函数 `parseSyslog(buf)`；PRI 后 `/^1 /` 判 5424 否则 3164；解析失败兜底 raw；全程 try/catch 不抛错；导出 SEVERITY_NAMES / FACILITY_NAMES（RFC 5424 §6.2.1 表） |
@@ -123,7 +125,8 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 | `src/log-buffer.js` | 500 条环形 + `subscribe(fn)` fan-out | `push()` 同步通知所有订阅者 |
 | `src/sse.js` | SSE helper + 客户端集合 | `sseMiddleware()` 返回 `{clients, handler}`；不调用 `next()` |
 | `src/errors.js` | `AppError(status, code, message)` + 信封 | 所有 API 错误统一经 `toErrorResponse`/`statusFor` |
-| `src/api.js` | Express 路由（CRUD + runtime + logs + SSE） | 末尾挂 `app.use((err,...)=>...)` 错误中间件；端点自动补建端口实体 |
+| `src/api.js` | Express 路由（CRUD + runtime + logs + SSE） | 末尾挂 `app.use((err,...)=>...)` 错误中间件；端点自动补建端口实体；`GET /api/lan-addresses` 列非回环 IPv4 |
+| `src/network.js` | 非回环 IPv4 地址列表 `listLocalIPv4s()` | 启动提示与 `GET /api/lan-addresses` 共用；离线时返回空数组 |
 | `src/api-ports.js` | `/api/ports` CRUD（端口一等实体） | `registerPortRoutes(app, {configStore})`；改号级联 endpoints；删除连带 endpoints |
 | `src/paths.js` | 跨平台存储路径 | 默认 `~/Documents/MockServer`，回退 `~/MockServer` |
 | `src/wsdl.js` | WSDL 解析/骨架生成/地址重写 | `parseWsdl` 抛 `INVALID_WSDL`；`rewriteAddress` 纯正则改写 location，不重建 XML 树 |
@@ -153,8 +156,8 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 
 ```
 test/
-├── unit/           # vitest — 单模块 (config-store, log-buffer, errors, paths, sse, mock-engine, capture, sftp-fs, sftp, ssh2-smoke, mock-engine-sftp)
-├── integration/    # vitest + supertest — API 路由 (api.test, api-config, api-endpoints, api-logs, api-runtime, api-sftp)
+├── unit/           # vitest — 单模块 (config-store, log-buffer, errors, paths, sse, mock-engine, mock-engine-lan, network, capture, sftp-fs, sftp, ssh2-smoke, mock-engine-sftp)
+├── integration/    # vitest + supertest — API 路由 (api.test, api-config, api-endpoints, api-logs, api-runtime, api-sftp, api-lan-addresses)
 └── helpers/
     ├── temp-dir.js     # tempDir(prefix) → {path, cleanup}
     └── test-server.js  # buildApp({storagePath, configStore, logBuffer, mockEngine}) → {app, request}
@@ -179,6 +182,7 @@ test/
 11. **WSDL 分发必须重写地址**：`?wsdl` 返回时 `soap:address location` 重写为 mock 自身地址（含骨架生成场景）。
 12. **`GET /api/config` 不含 `services[].wsdl` 原文**（只有 `hasWsdl`）；存储层完整保留。
 13. **HTTP path 通配**：`*` 独占一段匹配单段、`**` 独占一段跨段（含零段）；路由优先级 = 精确 > 具体度（逐段从左到右：字面 > `*` > `**`，全同则段数多者胜）> 配置顺序；`{{$path:N}}` 按通配段从左到右编号回显，仅 http 端口有效；非法 pattern（段内部分通配如 `fo*`）入库即 400。
+14. **局域网访问开关**：`settings.allowLan === true` 且启动地址为回环时 mock 端口绑定 `0.0.0.0`，否则绑定启动地址；管理界面（控制平面）监听地址永不受开关影响。开关值变化的 `PATCH /api/config` 必须联动 `syncMockEngine`，值未变时不得重绑（重绑会掐断 SFTP/TCP 连接）；显式 `MOCK_HOST` 等非回环启动地址不受开关影响。
 
 ---
 
