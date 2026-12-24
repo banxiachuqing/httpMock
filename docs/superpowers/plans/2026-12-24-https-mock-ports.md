@@ -28,7 +28,7 @@
 - 改 `public/` 后同步 `embed-assets/public/`（入库文件，整树覆盖），做法见任务 8 步骤 2。
 - 每个任务只跑覆盖本次改动的测试文件；全量回归放在任务 4 步骤 6（后端完成）与任务 8 步骤 4（全部完成）。前端任务（5、6、7）的浏览器验收清单由实现者走一遍后，再由独立审查者按同一清单复查一遍。
 - 代码注释与界面文案用简体中文；`server.js` 启动台提示沿用现有英文风格。
-- 未经用户另行明确要求，不执行 git commit 或 push；未跟踪目录 `.ua/` 不属于本次改动，不得触碰。
+- 每个任务结束时在本地提交一次（只 `git add` 该任务提交步骤列出的文件），不推送——推送 main 会触发自动发版。提交信息用简体中文，格式 `<type>(<scope>): <描述>`。未跟踪目录 `.ua/` 不属于本次改动，不得触碰、不得加入暂存区。
 
 ## 评审重点
 
@@ -386,10 +386,15 @@ export async function loadTlsMaterial({ tlsDir, logBuffer }) {
 运行：`set -o pipefail; pnpm vitest run test/unit/tls-cert.test.js 2>&1 | tail -15`
 预期：`Test Files 1 passed`，用例全部通过。
 
-- [ ] **步骤 6：检查差异（不提交）**
+- [ ] **步骤 6：提交到本地（不推送）**
 
 运行：`git status --short`
 预期：新增 `src/tls-cert.js`、`test/unit/tls-cert.test.js`；修改 `package.json`、`.nvmrc`、`pnpm-lock.yaml`、`bun.lock`；列表里没有 `node_modules/`。
+
+```bash
+git add package.json .nvmrc pnpm-lock.yaml bun.lock src/tls-cert.js test/unit/tls-cert.test.js
+git commit -m "feat(tls): 新增证书模块并引入 selfsigned，Node 下限提到 20"
+```
 
 ---
 
@@ -625,10 +630,15 @@ await listenOrFail(server, port, this.bindHost);
 运行：`set -o pipefail; pnpm vitest run test/unit/mock-engine-tls.test.js test/unit/mock-engine.test.js test/unit/mock-engine-ws.test.js test/unit/mock-engine-lan.test.js 2>&1 | tail -15`
 预期：`Test Files 4 passed`。既有引擎用例一并通过，证明明文端口行为未变。
 
-- [ ] **步骤 5：检查差异（不提交）**
+- [ ] **步骤 5：提交到本地（不推送）**
 
 运行：`git status --short`
 预期：修改 `src/mock-engine.js`；新增 `test/unit/mock-engine-tls.test.js`；其余同任务 1。
+
+```bash
+git add src/mock-engine.js test/unit/mock-engine-tls.test.js
+git commit -m "feat(engine): http/ws 端口支持按 tls 启用 HTTPS"
+```
 
 ---
 
@@ -749,10 +759,15 @@ if (req.body?.tls !== undefined) throw new AppError(400, 'FIELD_IMMUTABLE', 'por
 运行：`set -o pipefail; pnpm vitest run test/integration/api-ports.test.js test/unit/mcp-tools.test.js test/integration/api-endpoints.test.js test/integration/api-sftp.test.js 2>&1 | tail -15`
 预期：`Test Files 4 passed`。后两个文件精确断言端口形状，一并通过说明没有连锁失败。
 
-- [ ] **步骤 5：检查差异（不提交）**
+- [ ] **步骤 5：提交到本地（不推送）**
 
 运行：`git status --short`
-预期：新增修改 `src/api-ports.js`、`src/mcp-tools.js`、两个测试文件。
+预期：修改 `src/api-ports.js`、`src/mcp-tools.js` 与两个测试文件。
+
+```bash
+git add src/api-ports.js src/mcp-tools.js test/integration/api-ports.test.js test/unit/mcp-tools.test.js
+git commit -m "feat(ports): 端口接口与 MCP create_port 支持 tls 入参"
+```
 
 ---
 
@@ -1150,10 +1165,15 @@ await fs.rm(`${oldDir}/tls`, { recursive: true, force: true }).catch(() => {}); 
 运行：`set -o pipefail; pnpm test 2>&1 | tail -12`
 预期：`Test Files 49 passed (49)`（基线 46 + 新增 `tls-cert`、`mock-engine-tls`、`api-tls` 三个文件），用例全部通过。
 
-- [ ] **步骤 7：检查差异（不提交）**
+- [ ] **步骤 7：提交到本地（不推送）**
 
 运行：`git status --short`
 预期：新增 `src/api-tls.js`、`test/integration/api-tls.test.js`；修改 `src/api.js`、`test/integration/api-config.test.js`；其余同前。
+
+```bash
+git add src/api-tls.js src/api.js test/integration/api-tls.test.js test/integration/api-config.test.js
+git commit -m "feat(tls): 新增 /api/tls 证书接口，存储目录迁移时随迁证书"
+```
 
 ---
 
@@ -1273,10 +1293,15 @@ rm -rf "$JAVA_PROBE"
 
 预期：第一条输出 `200 {"ok":true}`（导入证书后开着校验能通）；第二条输出以 `ERR SunCertPathBuilderException` 开头（不导入证书时被拒绝）。
 
-- [ ] **步骤 5：检查差异（不提交）**
+- [ ] **步骤 5：提交到本地（不推送）**
 
 运行：`git status --short`
 预期：修改 `public/index.html`、`public/views/port-cards.js`、`public/views/port-detail.js`、`public/app.js`、`public/styles.css`；`embed-assets/public/` 尚未同步（任务 8 统一同步）。验收环境先留着，任务 6、7 接着用。
+
+```bash
+git add public/index.html public/views/port-cards.js public/views/port-detail.js public/app.js public/styles.css
+git commit -m "feat(ui): 新建端口弹窗支持启用 HTTPS，卡片与页头显示徽标"
+```
 
 ---
 
@@ -1367,10 +1392,15 @@ curl -s --noproxy '*' "http://127.0.0.1:19194/ws/UserService?wsdl" | grep -o 'lo
 
 预期：`location="https://127.0.0.1:19197/ws/UserService"` 与 `location="http://127.0.0.1:19194/ws/UserService"`。
 
-- [ ] **步骤 6：检查差异（不提交）**
+- [ ] **步骤 6：提交到本地（不推送）**
 
 运行：`git status --short`
-预期：新增修改 `public/views/ws-services.js`、`public/views/ws-detail.js`、`server.js`、`public/index.html`；新增 `test/unit/ws-service-address.test.js`。
+预期：修改 `public/views/ws-services.js`、`public/views/ws-detail.js`、`server.js`、`public/index.html`；新增 `test/unit/ws-service-address.test.js`。
+
+```bash
+git add public/views/ws-services.js public/views/ws-detail.js server.js public/index.html test/unit/ws-service-address.test.js
+git commit -m "feat(ui): WebService 复制地址跟随端口加密方式"
+```
 
 ---
 
@@ -1526,14 +1556,16 @@ curl -s --noproxy '*' --cacert "$TLS_HOME/Documents/MockServer/tls/auto-cert.pem
 
 预期：三条都输出 `{"ok":true}`。
 
-- [ ] **步骤 5：停止验收环境并检查差异（不提交）**
+- [ ] **步骤 5：停止验收环境，提交到本地（不推送）**
 
 ```bash
 kill "$(cat "$TLS_HOME/pid")" 2>/dev/null; rm -rf "$TLS_HOME" "$TLS_FIX"
 git status --short
+git add public/views/tls-settings.js public/index.html public/app.js public/views/port-start-fail.js public/styles.css
+git commit -m "feat(ui): 设置面板新增 HTTPS 证书区块与替换对话框"
 ```
 
-预期：新增 `public/views/tls-settings.js`；修改 `public/index.html`、`public/app.js`、`public/views/port-start-fail.js`、`public/styles.css`。
+预期：提交里新增 `public/views/tls-settings.js`，修改 `public/index.html`、`public/app.js`、`public/views/port-start-fail.js`、`public/styles.css`。
 
 ---
 
@@ -1655,15 +1687,17 @@ kill "$(cat "$TLS_BIN/pid")" 2>/dev/null; rm -rf "$TLS_BIN"
 
 预期：三个创建 / 启动请求分别是 `201`、`201`、`200`；两条 `https` 请求都输出 `{"ok":true}`（第二条证明 Bun 运行时下自动证书能生成、导入信任库也能通）；明文请求拿不到 `{"ok":true}`；`GET /api/tls` 的输出含 `"source":"auto"`。
 
-- [ ] **步骤 6：检查最终差异，不自动提交**
+- [ ] **步骤 6：提交文档与嵌入副本（不推送）**
 
 ```bash
 git status --short
 git diff --check
-git diff --stat | tail -3
+git add README.md CLAUDE.md embed-assets/public
+git commit -m "docs: 同步 HTTPS 端点说明与前端嵌入副本"
+git status --short
 ```
 
-预期：`git diff --check` 无输出（无空白错误）；差异只包含本功能的实现、测试、`embed-assets/public/` 同步与文档；`.ua/` 保持原状。向用户报告：全量测试结果、编译产物冒烟结果、未验证项（如有）以及「尚未提交」；同时提醒：桌面版与命令行单文件需要重新打包后才带上这个功能。
+预期：`git diff --check` 无输出（无空白错误）；提交只包含文档与 `embed-assets/public/`；提交后 `git status --short` 只剩 `.ua/`。向用户报告：全量测试结果、编译产物冒烟结果、未验证项（如有）；同时提醒：桌面版与命令行单文件需要重新打包后才带上这个功能。
 
 ---
 
