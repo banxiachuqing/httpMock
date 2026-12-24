@@ -48,6 +48,10 @@ describe('generateAutoCert', () => {
     const days = (parseCertTime(x.validTo) - Date.now()) / 86400000;
     expect(days).toBeGreaterThan(3650);
     expect(days).toBeLessThan(3660);
+    // 生效起点回退一天：局域网设备的时钟可能比本机慢，起点取生成时刻的话刚生成的证书在它看来「尚未生效」
+    const sinceStart = Date.now() - parseCertTime(x.validFrom);
+    expect(sinceStart).toBeGreaterThanOrEqual(24 * 3600 * 1000);
+    expect(sinceStart).toBeLessThan(25 * 3600 * 1000);
     expect(key.startsWith('-----BEGIN PRIVATE KEY-----')).toBe(true);
   });
 

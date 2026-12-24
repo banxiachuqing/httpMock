@@ -12,6 +12,8 @@ export const TLS_DIR_NAME = 'tls';
 export const AUTO_CERT_FILES = { cert: 'auto-cert.pem', key: 'auto-key.pem' };
 export const CUSTOM_CERT_FILES = { cert: 'custom-cert.pem', key: 'custom-key.pem' };
 export const AUTO_CERT_VALID_YEARS = 10;
+// 自动证书的生效起点回退一天：局域网设备的时钟可能比本机慢，起点取生成时刻的话，刚生成的证书在它看来「尚未生效」
+export const AUTO_CERT_BACKDATE_MS = 24 * 60 * 60 * 1000;
 
 const INVALID_CERT_MESSAGE = 'cert must be PEM text containing at least one certificate';
 const INVALID_KEY_MESSAGE = 'key must be a PEM private key';
@@ -37,6 +39,7 @@ export async function generateAutoCert(localIPv4s) {
     [{ name: 'commonName', value: 'mock-tools' }, { name: 'organizationName', value: 'mock-tools' }],
     {
       keyType: 'rsa', keySize: 2048, algorithm: 'sha256',
+      notBeforeDate: new Date(Date.now() - AUTO_CERT_BACKDATE_MS),
       notAfterDate: new Date(Date.now() + AUTO_CERT_VALID_YEARS * 365.25 * 86400000),
       extensions: [
         { name: 'basicConstraints', cA: true, critical: true },
@@ -145,7 +148,7 @@ export async function loadTlsMaterial({ tlsDir, logBuffer }) {
     // 自定义证书不可用不回退：宁可 HTTPS 端口启动失败并给出原因，也不静默换证书
     try {
       if (customCert === null || customKey === null) {
-        throw new AppError(500, 'INVALID_CERT', '自定义证书文件不完整，需要同时有 custom-cert.pem 与 custom-key.pem');
+        throw new AppError(500, 'INVALID_CERT', 'custom certificate files are incomplete: both custom-cert.pem and custom-key.pem are required');
       }
       return { ...validateCustomCert({ cert: customCert, key: customKey }), source: 'custom' };
     } catch (e) {
