@@ -467,3 +467,59 @@ describe('SFTP 端口', () => {
     expect(fs.existsSync(rootDir)).toBe(false);
   });
 });
+
+describe('POST /api/ports — tls（启用 HTTPS）', () => {
+  it('http 端口 tls:true → 实体带 tls: true', async () => {
+    const r = await ctx.request.post('/api/ports').send({ port: 19190, type: 'http', tls: true });
+    expect(r.status).toBe(201);
+    expect(r.body).toEqual({ port: 19190, enabled: true, type: 'http', name: 'API-1', tls: true });
+  });
+
+  it('ws 端口同样可以启用', async () => {
+    const r = await ctx.request.post('/api/ports').send({ port: 19191, type: 'ws', tls: true });
+    expect(r.status).toBe(201);
+    expect(r.body).toEqual({ port: 19191, enabled: true, type: 'ws', name: 'WS-1', tls: true });
+  });
+
+  it('tls 为 false 或缺省 → 实体不带 tls 字段（既有形状不变）', async () => {
+    for (const body of [{ port: 19190, tls: false }, { port: 19191 }]) {
+      const r = await ctx.request.post('/api/ports').send(body);
+      expect(r.status).toBe(201);
+      expect(r.body).not.toHaveProperty('tls');
+    }
+  });
+
+  it.each([['字符串', 'true'], ['数字', 1], ['null', null]])('tls 为%s → 400 INVALID_VALUE', async (_label, tls) => {
+    const r = await ctx.request.post('/api/ports').send({ port: 19190, tls });
+    expect(r.status).toBe(400);
+    expect(r.body).toEqual({ error: 'tls must be a boolean', code: 'INVALID_VALUE' });
+  });
+
+  it.each(['tcp', 'udp', 'syslog', 'sftp'])('%s 端口不允许 tls → 400 INVALID_VALUE，端口未创建', async (type) => {
+    const r = await ctx.request.post('/api/ports').send({ port: 19190, type, tls: true });
+    expect(r.status).toBe(400);
+    expect(r.body).toEqual({ error: 'tls is only allowed for http and ws ports', code: 'INVALID_VALUE' });
+    expect((await ctx.request.get('/api/ports')).body).toEqual([]);
+  });
+});
+
+describe('PUT /api/ports/:port — tls 不可改', () => {
+  it('请求体出现 tls → 400 FIELD_IMMUTABLE，端口不变', async () => {
+    await ctx.request.post('/api/ports').send({ port: 19190, tls: true });
+    for (const tls of [false, true]) {
+      const r = await ctx.request.put('/api/ports/19190').send({ tls });
+      expect(r.status).toBe(400);
+      expect(r.body).toEqual({ error: 'port tls cannot be changed', code: 'FIELD_IMMUTABLE' });
+    }
+    expect((await ctx.request.get('/api/ports')).body[0].tls).toBe(true);
+  });
+
+  it('改名、启停不带 tls 字段 → HTTPS 端口照常可用', async () => {
+    await ctx.request.post('/api/ports').send({ port: 19190, tls: true });
+    const renamed = await ctx.request.put('/api/ports/19190').send({ name: '上游' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body).toMatchObject({ name: '上游', tls: true });
+    const disabled = await ctx.request.put('/api/ports/19190').send({ enabled: false });
+    expect(disabled.body).toMatchObject({ enabled: false, tls: true });
+  });
+});

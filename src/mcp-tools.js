@@ -92,19 +92,20 @@ export function createMcpTools({ call }) {
     },
     {
       name: 'create_port',
-      description: '创建 mock 端口（type 默认 http；创建后类型不可更改）',
+      description: '创建 mock 端口（type 默认 http；创建后类型不可更改；http/ws 类型可设 tls=true 启用 HTTPS）',
       inputSchema: {
         type: 'object',
         properties: {
           port: PORT_SCHEMA,
           type: { enum: ['http', 'ws', 'tcp', 'udp', 'syslog', 'sftp'], description: '端口类型，默认 http' },
           name: { type: 'string', description: '端口名称（可选，≤50 字符，留空按类型自动生成默认名）' },
+          tls: { type: 'boolean', description: '启用 HTTPS（TLS），仅 http / ws 类型可用，默认关闭' },
           sftp: SFTP_CONFIG_SCHEMA,
         },
         required: ['port'],
         additionalProperties: false,
       },
-      handler: (_c, a) => call('POST', '/api/ports', pick(a, ['port', 'type', 'name', 'sftp'])),
+      handler: (_c, a) => call('POST', '/api/ports', pick(a, ['port', 'type', 'name', 'tls', 'sftp'])),
     },
     {
       name: 'update_port',

@@ -84,12 +84,18 @@ export function registerPortRoutes(app, { configStore, mockEngine, notifyConfigC
       if (!PORT_TYPES.includes(type)) {
         throw new AppError(400, 'INVALID_VALUE', `type must be one of ${PORT_TYPES.join(' | ')}`);
       }
+      const tls = req.body?.tls;
+      if (tls !== undefined) {
+        if (typeof tls !== 'boolean') throw new AppError(400, 'INVALID_VALUE', 'tls must be a boolean');
+        if (type !== 'http' && type !== 'ws') throw new AppError(400, 'INVALID_VALUE', 'tls is only allowed for http and ws ports');
+      }
       if (configStore.config.ports.some((p) => p.port === port)) {
         throw new AppError(400, 'DUPLICATE_PORT', `port ${port} already exists`);
       }
       const inputName = resolvePortNameInput(req.body?.name);
-      // 名称选填：未提供或空白 → 按类型生成默认名（API-N / WS-N / …）
-      const entity = { port, enabled: true, type, name: inputName ?? nextPortName(configStore.config.ports, type) };
+      // 名称选填：未提供或空白 → 按类型生成默认名（API-N / WS-N / …）；
+      // tls 只在为 true 时写入实体（false/缺省不写该键，保持既有实体形状）
+      const entity = { port, enabled: true, type, name: inputName ?? nextPortName(configStore.config.ports, type), ...(tls ? { tls: true } : {}) };
       if (type === 'sftp') {
         if (req.body?.sftp?.rootDir !== undefined) {
           throw new AppError(400, 'FIELD_IMMUTABLE', 'sftp.rootDir cannot be set');
@@ -120,6 +126,7 @@ export function registerPortRoutes(app, { configStore, mockEngine, notifyConfigC
       if (type !== undefined) {
         throw new AppError(400, 'FIELD_IMMUTABLE', 'port type cannot be changed');
       }
+      if (req.body?.tls !== undefined) throw new AppError(400, 'FIELD_IMMUTABLE', 'port tls cannot be changed');
       let newPort = oldPort;
       if (newPortRaw !== undefined) {
         newPort = parsePortNumber(newPortRaw);

@@ -69,6 +69,16 @@ describe('MCP 工具集', () => {
     expect(calls[3].body).toEqual({ port: 9600, name: '网关' });
   });
 
+  it('create_port 透传 tls；schema 把 tls 声明为布尔', async () => {
+    const { tools, calls } = setup();
+    await tools.callTool('create_port', { port: 9001, type: 'http', tls: true });
+    await tools.callTool('create_port', { port: 9002, tls: false });
+    expect(calls[0].body).toEqual({ port: 9001, type: 'http', tls: true });
+    expect(calls[1].body).toEqual({ port: 9002, tls: false });
+    const props = tools.listTools().find((t) => t.name === 'create_port').inputSchema.properties;
+    expect(props.tls).toEqual({ type: 'boolean', description: expect.any(String) });
+  });
+
   it('delete_port → DELETE /api/ports/:port', async () => {
     const { tools, calls } = setup();
     await tools.callTool('delete_port', { port: 9001 });
