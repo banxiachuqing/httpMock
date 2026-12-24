@@ -57,7 +57,7 @@ function buildCard(p, state, lastEntry, api, { onEdit, onDelete } = {}) {
   card.dataset.enabled = String(p.enabled !== false);
   card.tabIndex = 0;
   card.setAttribute('role', 'button');
-  card.setAttribute('aria-label', `端口 ${p.port} 详情`);
+  card.setAttribute('aria-label', `端口 ${p.port}${p.tls === true ? '（HTTPS）' : ''} 详情`);
 
   const portStatus = state.runtimeStatus[String(p.port)];
   const ledState = portStatus?.state === 'failed' ? 'failed'
@@ -70,6 +70,13 @@ function buildCard(p, state, lastEntry, api, { onEdit, onDelete } = {}) {
   badge.className = 'port-type-badge';
   badge.dataset.type = type;
   badge.textContent = type.toUpperCase();
+
+  let tlsBadge = null;
+  if (p.tls === true) {
+    tlsBadge = document.createElement('span');
+    tlsBadge.className = 'port-type-badge port-tls-badge';
+    tlsBadge.textContent = 'HTTPS';
+  }
 
   const num = document.createElement('span');
   num.className = 'port-card-number mono';
@@ -124,7 +131,7 @@ function buildCard(p, state, lastEntry, api, { onEdit, onDelete } = {}) {
   toggle.append(checkbox, toggleLabel);
 
   // 开关放最左（端口号前），操作按钮靠右
-  head.append(toggle, num, badge, led, editBtn, deleteBtn);
+  head.append(toggle, num, badge, ...(tlsBadge ? [tlsBadge] : []), led, editBtn, deleteBtn);
 
   const stats = document.createElement('dl');
   stats.className = 'port-card-stats';
@@ -231,9 +238,9 @@ export function nextFreePort(ports, start = 8080) {
 }
 
 export function initNewPortDialog({ els, state, api }) {
-  // Syslog 端口默认预填 514、SFTP 预填 2222；其他类型按 nextFreePort 从 8080 起（spec 2026-08-22 §8）
-  const suggestedPort = (type) =>
-    String(nextFreePort(state.ports, type === 'syslog' ? 514 : type === 'sftp' ? 2222 : 8080));
+  // Syslog 端口默认预填 514、SFTP 预填 2222；HTTPS 预填 8443；其他类型按 nextFreePort 从 8080 起（spec 2026-08-22 §8）
+  const suggestedPort = (type, tls) =>
+    String(nextFreePort(state.ports, type === 'syslog' ? 514 : type === 'sftp' ? 2222 : tls ? 8443 : 8080));
 
   const open = () => {
     els.newPortModal.querySelector('#newPortType').value = 'http';
@@ -242,6 +249,8 @@ export function initNewPortDialog({ els, state, api }) {
     els.newPortSftpUser.value = 'mock';
     els.newPortSftpPass.value = 'mock';
     els.newPortSftpFields.hidden = true;
+    els.newPortTls.checked = false;
+    els.newPortTlsField.hidden = false;
     els.newPortError.hidden = true;
     els.newPortModal.hidden = false;
     els.newPortNumber.focus();
@@ -273,9 +282,10 @@ export function initNewPortDialog({ els, state, api }) {
       if (password.length > 128) return fail('SFTP 密码最多 128 字符');
       sftp = { username, password };
     }
+    const tls = (type === 'http' || type === 'ws') && els.newPortTls.checked;
     try {
       // 名称选填：传去除空白后的值，空串由服务端按类型生成默认名
-      await api.createPort(port, type, els.newPortName.value.trim(), sftp);
+      await api.createPort(port, type, els.newPortName.value.trim(), sftp, tls);
       state.ports = await api.listPorts();
       close();
       navigate(`#/port/${port}`);
@@ -298,13 +308,23 @@ export function initNewPortDialog({ els, state, api }) {
   els.newPortNumber.addEventListener('input', () => {
     els.newPortNumber.dataset.userEdited = '1';
   });
-  // 类型切换：仅当用户未手改过端口号才覆写
+  // 类型切换：仅当用户未手改过端口号才覆写；HTTPS 开关仅 http/ws 可用，切换类型时复位
   els.newPortModal.querySelector('#newPortType').addEventListener('change', (e) => {
+    els.newPortTls.checked = false;
+    els.newPortTlsField.hidden = !(e.target.value === 'http' || e.target.value === 'ws');
     if (els.newPortNumber.dataset.userEdited !== '1') {
-      els.newPortNumber.value = suggestedPort(e.target.value);
+      els.newPortNumber.value = suggestedPort(e.target.value, false);
     }
     els.newPortSftpFields.hidden = e.target.value !== 'sftp';
     els.newPortError.hidden = true;
+  });
+  // HTTPS 开关切换：未手改过端口号时按 8443/8080 预填
+  els.newPortTls.addEventListener('change', () => {
+    els.newPortError.hidden = true;
+    if (els.newPortNumber.dataset.userEdited !== '1') {
+      const type = els.newPortModal.querySelector('#newPortType').value || 'http';
+      els.newPortNumber.value = suggestedPort(type, els.newPortTls.checked);
+    }
   });
 
   return { open, close };

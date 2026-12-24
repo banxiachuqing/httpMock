@@ -2169,6 +2169,7 @@ body[data-view='ws-port'] {
 .port-type-badge[data-type='udp'] { color: #b48ce8; }
 .port-type-badge[data-type='syslog'] { color: #f08cb4; }
 .port-type-badge[data-type='sftp'] { color: #3fbfa8; }
+.port-tls-badge { color: var(--green, #4ade80); }
 
 /* 通配端点徽标（spec 2026-08-27 §5）：path 含 * 的端点在列表里标识 */
 .wildcard-badge {

@@ -90,9 +90,10 @@ const api = {
   async listPorts() {
     return (await fetch("/api/ports")).json();
   },
-  async createPort(port, type = "http", name = "", sftp) {
+  async createPort(port, type = "http", name = "", sftp, tls = false) {
     const body = { port, type, name };
     if (sftp) body.sftp = sftp;
+    if (tls) body.tls = true;
     const r = await fetch("/api/ports", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -403,6 +404,7 @@ const els = {
   backToHomeBtn: $("#backToHomeBtn"),
   portHeaderNumber: $("#portHeaderNumber"),
   portHeaderName: $("#portHeaderName"),
+  portHeaderTls: $("#portHeaderTls"),
   portStatusLed: $("#portStatusLed"),
   portNotFound: $("#portNotFound"),
   portNotFoundBack: $("#portNotFoundBack"),
@@ -418,6 +420,8 @@ const els = {
   newPortNumber: $("#newPortNumber"),
   newPortName: $("#newPortName"),
   newPortError: $("#newPortError"),
+  newPortTlsField: $("#newPortTlsField"),
+  newPortTls: $("#newPortTls"),
   // SFTP 端口：新建弹窗凭据字段 + 详情页骨架 / 弹窗
   viewSftpPort: $("#viewSftpPort"),
   newPortSftpFields: $("#newPortSftpFields"),

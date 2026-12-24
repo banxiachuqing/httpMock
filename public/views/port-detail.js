@@ -6,6 +6,7 @@ export function renderPortHeader(state, els) {
   if (!p) return;
   els.portHeaderNumber.textContent = `:${p.port}`;
   els.portHeaderName.textContent = p.name || '';
+  els.portHeaderTls.hidden = p.tls !== true;
   els.portEnabledToggle.checked = p.enabled !== false;
   const st = state.runtimeStatus[String(p.port)];
   els.portStatusLed.dataset.state =
