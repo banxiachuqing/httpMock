@@ -26,8 +26,9 @@ export function registerTlsRoutes(app, { configStore, mockEngine, notifyConfigCh
     res.json(await currentInfo());
   }));
   app.delete('/api/tls/cert', wrap(async (_req, res) => {
-    await clearCustomTls({ tlsDir: tlsDir() });
-    await apply();
+    const removed = await clearCustomTls({ tlsDir: tlsDir() });
+    // 没有自定义证书时按幂等处理：不重绑引擎，避免无意义地打断既有连接
+    if (removed) await apply();
     res.json(await currentInfo());
   }));
   app.post('/api/tls/regenerate', wrap(async (_req, res) => {

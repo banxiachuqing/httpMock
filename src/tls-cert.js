@@ -125,11 +125,18 @@ function pushLog(logBuffer, level, message) {
 
 /** 重新签发自动证书（SAN 取当前的本机非回环 IPv4）并覆盖 auto-*，返回新的 `{ key, cert }` */
 export async function regenerateAutoTls({ tlsDir, logBuffer }) {
-  const { key, cert } = await generateAutoCert(listLocalIPv4s().map((i) => i.address));
-  await writeFileAtomic(path.join(tlsDir, AUTO_CERT_FILES.cert), cert, 0o600);
-  await writeFileAtomic(path.join(tlsDir, AUTO_CERT_FILES.key), key, 0o600);
-  pushLog(logBuffer, 'info', '已生成自动 HTTPS 证书');
-  return { key, cert };
+  try {
+    const { key, cert } = await generateAutoCert(listLocalIPv4s().map((i) => i.address));
+    await writeFileAtomic(path.join(tlsDir, AUTO_CERT_FILES.cert), cert, 0o600);
+    await writeFileAtomic(path.join(tlsDir, AUTO_CERT_FILES.key), key, 0o600);
+    pushLog(logBuffer, 'info', '已生成自动 HTTPS 证书');
+    return { key, cert };
+  } catch (e) {
+    if (e instanceof AppError) throw e;
+    // 文案只用错误码，不把带绝对路径的系统错误消息透出到 API 响应或日志
+    const reason = e?.code || 'unknown error';
+    throw new AppError(500, 'INVALID_CERT', `failed to regenerate automatic certificate: ${reason}`);
+  }
 }
 
 async function readIfPresent(file) {
@@ -142,8 +149,17 @@ async function readIfPresent(file) {
  * @returns {Promise<{ key: string, cert: string, source: 'auto' | 'custom' }>}
  */
 export async function loadTlsMaterial({ tlsDir, logBuffer }) {
-  const customCert = await readIfPresent(path.join(tlsDir, CUSTOM_CERT_FILES.cert));
-  const customKey = await readIfPresent(path.join(tlsDir, CUSTOM_CERT_FILES.key));
+  let customCert;
+  let customKey;
+  try {
+    customCert = await readIfPresent(path.join(tlsDir, CUSTOM_CERT_FILES.cert));
+    customKey = await readIfPresent(path.join(tlsDir, CUSTOM_CERT_FILES.key));
+  } catch (e) {
+    // 权限、EISDIR 等系统错误：统一记为自定义证书不可用，文案只用错误码，不带路径
+    const reason = e?.code || 'read failed';
+    pushLog(logBuffer, 'warn', `自定义证书不可用: ${reason}`);
+    throw new AppError(500, 'INVALID_CERT', `custom certificate files are unreadable: ${reason}`);
+  }
   if (customCert !== null || customKey !== null) {
     // 自定义证书不可用不回退：宁可 HTTPS 端口启动失败并给出原因，也不静默换证书
     try {
@@ -156,13 +172,35 @@ export async function loadTlsMaterial({ tlsDir, logBuffer }) {
       throw e instanceof AppError && e.status === 500 ? e : new AppError(500, e.code, e.message);
     }
   }
-  const autoCert = await readIfPresent(path.join(tlsDir, AUTO_CERT_FILES.cert));
-  const autoKey = await readIfPresent(path.join(tlsDir, AUTO_CERT_FILES.key));
-  if (autoCert !== null && autoKey !== null) {
-    try { return { ...validateCustomCert({ cert: autoCert, key: autoKey }), source: 'auto' }; }
-    catch (e) { pushLog(logBuffer, 'warn', `自动证书无效，已重新生成: ${e.message}`); }
+  let autoCert = null;
+  let autoKey = null;
+  let autoReadFailure = null;
+  try {
+    autoCert = await readIfPresent(path.join(tlsDir, AUTO_CERT_FILES.cert));
+    autoKey = await readIfPresent(path.join(tlsDir, AUTO_CERT_FILES.key));
+  } catch (e) {
+    autoReadFailure = e?.code || 'read failed';
   }
-  return { ...await regenerateAutoTls({ tlsDir, logBuffer }), source: 'auto' };
+  let autoInvalidReason = null;
+  if (autoReadFailure !== null) {
+    pushLog(logBuffer, 'warn', `自动证书读取失败，重新生成: ${autoReadFailure}`);
+  } else if (autoCert !== null && autoKey !== null) {
+    try { return { ...validateCustomCert({ cert: autoCert, key: autoKey }), source: 'auto' }; }
+    catch (e) { autoInvalidReason = e.message; }
+  } else if (autoCert !== null || autoKey !== null) {
+    autoInvalidReason = '证书与私钥文件不完整';
+  }
+  const regenerated = await regenerateAutoTls({ tlsDir, logBuffer }).catch((e) => {
+    const reason = e?.code || 'write failed';
+    pushLog(logBuffer, 'warn', `自动证书重新生成失败: ${reason}`);
+    if (e instanceof AppError) throw e;
+    throw new AppError(500, 'INVALID_CERT', `failed to regenerate automatic certificate: ${reason}`);
+  });
+  // 重建成功后才记「已重新生成」，避免写盘失败时日志与事实相反
+  if (autoInvalidReason !== null) {
+    pushLog(logBuffer, 'warn', `自动证书无效，已重新生成: ${autoInvalidReason}`);
+  }
+  return { ...regenerated, source: 'auto' };
 }
 
 /** 校验通过才把自定义证书落盘为 custom-*（0600）；不通过抛 AppError(400)，不落盘 */
@@ -172,9 +210,16 @@ export async function saveCustomTls({ tlsDir, cert, key }) {
   await writeFileAtomic(path.join(tlsDir, CUSTOM_CERT_FILES.key), clean.key, 0o600);
 }
 
-/** 删除 custom-*，回到自动证书；没有自定义证书时也成功 */
+/** 删除 custom-*，回到自动证书；没有自定义证书时也成功。返回是否确实删除过文件 */
 export async function clearCustomTls({ tlsDir }) {
+  let removed = false;
   for (const name of Object.values(CUSTOM_CERT_FILES)) {
-    await fs.rm(path.join(tlsDir, name), { force: true });
+    try {
+      await fs.rm(path.join(tlsDir, name));
+      removed = true;
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
   }
+  return removed;
 }

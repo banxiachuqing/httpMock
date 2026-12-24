@@ -108,11 +108,13 @@ sftp -P 2222 mock@127.0.0.1
 4. 要用自己的证书（上级的测试证书、模拟过期证书、带指定域名）：设置 → **HTTPS 证书** → **替换证书…**，填入 PEM 证书（可含证书链，叶子在前）与 PEM 明文私钥。带口令的私钥请先去掉口令；`.pfx` / `.p12` 先转成 PEM：
 
    ```bash
-   openssl pkcs12 -in server.pfx -clcerts -nokeys -out server-cert.pem
-   openssl pkcs12 -in server.pfx -nocerts -nodes -out server-key.pem
-   # .jks 先转成 .p12
+   # 已有 .pfx / .p12 时跳过第一条，并把下面命令里的 server.p12 换成你的文件名；
+   # 源文件是 .jks 时先转成 .p12：
    keytool -importkeystore -srckeystore server.jks -destkeystore server.p12 -srcstoretype JKS -deststoretype PKCS12
+   openssl pkcs12 -in server.p12 -clcerts -nokeys -out server-cert.pem
+   openssl pkcs12 -in server.p12 -nocerts -nodes -out server-key.pem
    ```
+   输出文件开头带 `Bag Attributes` 等说明行（macOS 自带的 LibreSSL 即如此）时也可直接粘贴，已验证能通过校验。
 
 证书文件在 `<存储路径>/tls/`，更换存储目录时会一并迁移。替换、恢复、重新生成在引擎运行中时会重新监听全部 mock 端口。不支持客户端证书（双向认证）。
 
@@ -216,7 +218,7 @@ httpWork/
 │   ├── api-services.js      # /api/services + /api/wsdl（WS 服务与 WSDL 导入）
 │   ├── api-preview.js       # 生成器目录 / 采样 / 预览路由
 │   ├── config-store.js      # data.json 读写 + 原子写 + 唯一性
-│   ├── mock-engine.js       # 每端口 http.Server + 调度 + 404 + 动态响应求值
+│   ├── mock-engine.js       # 每端口 http.Server / https.Server + 调度 + 404 + 动态响应求值
 │   ├── sftp.js | sftp-fs.js # SFTP 服务端（SSH 握手/认证/操作日志）| 虚拟文件系统（路径监狱/读写）
 │   ├── capture.js | syslog.js | wsdl.js | soap-router.js  # TCP/UDP 抓包 / Syslog 解析 / WSDL / SOAP 路由
 │   ├── expression-resolver.js # {{$generator:args}} 表达式解析（引擎与预览共用）

@@ -17,6 +17,7 @@ let dir, logs;
 const tlsDir = () => path.join(dir.path, TLS_DIR_NAME);
 const read = (name) => fs.readFileSync(path.join(tlsDir(), name), 'utf8');
 const logger = () => ({ push: (e) => logs.push(e) });
+const cannotTestFilePerms = process.platform === 'win32' || process.getuid?.() === 0;
 
 beforeAll(async () => {
   // 夹具只生成一次：CA、CA 签发的叶子、自签证书、另一把私钥、带口令的私钥、已过期证书
@@ -65,7 +66,7 @@ describe('generateAutoCert', () => {
 describe('validateCustomCert', () => {
   it('接受自签证书、CA 签发的证书链、EC 密钥', async () => {
     expect(validateCustomCert({ cert: fx.self.cert, key: fx.self.private })).toEqual({ cert: fx.self.cert.trim(), key: fx.self.private.trim() });
-    expect(validateCustomCert({ cert: `${fx.leaf.cert}\n${fx.ca.cert}`, key: fx.leaf.private }).cert.startsWith('-----BEGIN CERTIFICATE-----')).toBe(true);
+    expect(validateCustomCert({ cert: `${fx.leaf.cert}\n${fx.ca.cert}`, key: fx.leaf.private }).cert).toBe(`${fx.leaf.cert}\n${fx.ca.cert}`.trim());
     const ec = await selfsigned.generate([{ name: 'commonName', value: 'ec' }], { keyType: 'ec', curve: 'P-256', algorithm: 'sha256' });
     expect(() => validateCustomCert({ cert: ec.cert, key: ec.private })).not.toThrow();
   });
@@ -132,9 +133,53 @@ describe('loadTlsMaterial / saveCustomTls / clearCustomTls / regenerateAutoTls',
     expect(logs.some((e) => e.level === 'warn' && /重新生成/.test(e.message))).toBe(true);
   });
 
+  it('自动证书只剩一个文件 → 记 warn 并重新生成', async () => {
+    const first = await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() });
+    fs.rmSync(path.join(tlsDir(), AUTO_CERT_FILES.key));
+    const second = await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() });
+    expect(second.source).toBe('auto');
+    expect(second.cert).not.toBe(first.cert);
+    expect(logs.some((e) => e.level === 'warn' && /不完整/.test(e.message))).toBe(true);
+    expect(logs.some((e) => e.level === 'warn' && /已重新生成/.test(e.message))).toBe(true);
+  });
+
+  it.skipIf(cannotTestFilePerms)('自动证书文件不可读 → 记 warn 后重建成功', async () => {
+    await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() });
+    const certPath = path.join(tlsDir(), AUTO_CERT_FILES.cert);
+    fs.chmodSync(certPath, 0o000);
+    logs = [];
+    try {
+      const material = await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() });
+      expect(material.source).toBe('auto');
+      expect(() => new crypto.X509Certificate(material.cert)).not.toThrow();
+      expect(read(AUTO_CERT_FILES.cert)).toBe(material.cert);
+      expect(logs.some((e) => e.level === 'warn' && /自动证书读取失败/.test(e.message))).toBe(true);
+      expect(logs.some((e) => e.message.includes(dir.path))).toBe(false);
+      expect(logs.some((e) => e.message.includes(AUTO_CERT_FILES.cert))).toBe(false);
+    } finally {
+      try { fs.chmodSync(certPath, 0o600); } catch {}
+    }
+  });
+
+  it.skipIf(cannotTestFilePerms)('自动证书重建写盘失败 → 500 INVALID_CERT，消息不带路径', async () => {
+    fs.chmodSync(dir.path, 0o500);
+    try {
+      let err;
+      try { await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() }); } catch (e) { err = e; }
+      expect(err).toMatchObject({ status: 500, code: 'INVALID_CERT' });
+      expect(err.message).toMatch(/EACCES|EPERM/);
+      expect(err.message).not.toContain(dir.path);
+      expect(logs.some((e) => e.level === 'warn')).toBe(true);
+      expect(JSON.stringify(logs)).not.toContain(dir.path);
+    } finally {
+      fs.chmodSync(dir.path, 0o700);
+    }
+  });
+
   it('自定义证书有效 → 优先使用，自动证书原样保留', async () => {
     const auto = await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() });
     await saveCustomTls({ tlsDir: tlsDir(), cert: `${fx.leaf.cert}\n${fx.ca.cert}`, key: fx.leaf.private });
+    expect(fs.statSync(path.join(tlsDir(), CUSTOM_CERT_FILES.key)).mode & 0o777).toBe(0o600);
     const custom = await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() });
     expect(custom).toMatchObject({ source: 'custom', cert: `${fx.leaf.cert}\n${fx.ca.cert}`, key: fx.leaf.private.trim() });
     expect(read(AUTO_CERT_FILES.cert)).toBe(auto.cert);
@@ -156,16 +201,39 @@ describe('loadTlsMaterial / saveCustomTls / clearCustomTls / regenerateAutoTls',
     expect(read(AUTO_CERT_FILES.cert)).toBe(auto.cert);
   });
 
+  it.skipIf(cannotTestFilePerms)('自定义证书文件不可读 → 500 INVALID_CERT，warn 不带路径，不回退自动证书', async () => {
+    const auto = await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() });
+    await saveCustomTls({ tlsDir: tlsDir(), cert: fx.self.cert, key: fx.self.private });
+    const certPath = path.join(tlsDir(), CUSTOM_CERT_FILES.cert);
+    fs.chmodSync(certPath, 0o000);
+    try {
+      let err;
+      try { await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() }); } catch (e) { err = e; }
+      expect(err).toMatchObject({ status: 500, code: 'INVALID_CERT' });
+      expect(err.message).toMatch(/EACCES|EPERM/);
+      expect(err.message).not.toContain(dir.path);
+      expect(err.message).not.toContain(CUSTOM_CERT_FILES.cert);
+      const warns = logs.filter((e) => e.level === 'warn');
+      expect(warns).toHaveLength(1);
+      expect(warns[0].message).toMatch(/EACCES|EPERM/);
+      expect(warns[0].message).not.toContain(dir.path);
+      expect(warns[0].message).not.toContain(CUSTOM_CERT_FILES.cert);
+      expect(read(AUTO_CERT_FILES.cert)).toBe(auto.cert);
+    } finally {
+      fs.chmodSync(certPath, 0o600);
+    }
+  });
+
   it('clearCustomTls 回到自动证书（没有自定义证书时也成功）；regenerateAutoTls 只换自动证书', async () => {
     const auto = await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() });
     await saveCustomTls({ tlsDir: tlsDir(), cert: fx.self.cert, key: fx.self.private });
     const next = await regenerateAutoTls({ tlsDir: tlsDir(), logBuffer: logger() });
     expect(next.cert).not.toBe(auto.cert);
     expect(read(CUSTOM_CERT_FILES.cert)).toBe(fx.self.cert.trim());
-    await clearCustomTls({ tlsDir: tlsDir() });
+    await expect(clearCustomTls({ tlsDir: tlsDir() })).resolves.toBe(true);
     expect(fs.existsSync(path.join(tlsDir(), CUSTOM_CERT_FILES.cert))).toBe(false);
     expect(await loadTlsMaterial({ tlsDir: tlsDir(), logBuffer: logger() })).toMatchObject({ source: 'auto', cert: next.cert });
-    await expect(clearCustomTls({ tlsDir: tlsDir() })).resolves.toBeUndefined();
+    await expect(clearCustomTls({ tlsDir: tlsDir() })).resolves.toBe(false);
   });
 
   it('日志里不出现私钥正文', async () => {

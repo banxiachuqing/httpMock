@@ -69,11 +69,8 @@ export function initTlsSettings({ els, api, onApplied }) {
   }
 
   async function load() {
+    // 不先把明细节点隐藏：隐藏会压缩 .modal-body 内容高度，导致 scrollTop 被夹回顶部，证书区块滚出视野
     els.settingsTlsStatus.textContent = '正在读取…';
-    els.settingsTlsSubject.hidden = true;
-    els.settingsTlsSan.hidden = true;
-    els.settingsTlsFingerprint.hidden = true;
-    els.settingsTlsActions.hidden = true;
     try {
       renderInfo(await api.getTls());
     } catch (e) {

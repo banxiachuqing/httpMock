@@ -28,7 +28,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **`mock-tools`（曾用名 mock-server-webui / Mock//Server，2026-08 正式更名）** — 本地 HTTP mock 服务，配 WebUI。零构建、原生 ESM + import map，单文件 Bun 可执行可打包。详细设计见 `docs/superpowers/specs/2026-06-08-mock-server-webui-design.md`。
 
-**栈**：Node ≥20 · 纯 JavaScript（无 TS）· Express 4 · 原生 `node:http`（mock 引擎）· CodeMirror 6（ESM via importmap）· SSE · vitest + supertest（单元/集成）· ego-browser（浏览器功能验证）· Bun（打包）。
+**栈**：Node ≥20 · 纯 JavaScript（无 TS）· Express 4 · 原生 `node:http` / `node:https`（mock 引擎）· CodeMirror 6（ESM via importmap）· SSE · vitest + supertest（单元/集成）· ego-browser（浏览器功能验证）· Bun（打包）。
 
 ---
 
@@ -91,7 +91,7 @@ pnpm vitest run -t "checkUniqueness"
 
 ## 架构（需要跨多文件理解的大图）
 
-**双服务架构** —— 一个 Express 控制平面 + N 个原生 `http.Server` 数据平面 mock 端口，两者共享同一个 `ConfigStore` + `LogBuffer` 单例。
+**双服务架构** —— 一个 Express 控制平面 + N 个原生 `http.Server` / `https.Server` 数据平面 mock 端口，两者共享同一个 `ConfigStore` + `LogBuffer` 单例。
 
 ### 进程启动链
 
@@ -99,7 +99,7 @@ pnpm vitest run -t "checkUniqueness"
 server.js (startServer, listenWithFallback)
   ├─ ConfigStore.load()              ← src/config-store.js：data.json 原子读写 + 唯一性
   ├─ new LogBuffer(500)              ← src/log-buffer.js：环形 buffer + fan-out subscribe
-  ├─ new MockEngine({bindHost})      ← src/mock-engine.js：每端口 http.Server
+  ├─ new MockEngine({bindHost})      ← src/mock-engine.js：每端口 http.Server / https.Server
   └─ createApi(...)                  ← src/api.js：Express 路由
         ├─ /vendor/codemirror/*      ← 从 node_modules 静态提供 CodeMirror ESM
         ├─ /vendor/{crelt,...}       ← CodeMirror 传递依赖
@@ -118,7 +118,7 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 |---|---|---|
 | `server.js` | 进程入口、端口回退（+50 探测）、bind host 解析、自动开浏览器 | `__dirname` 接受 `MOCK_SERVER_DIR`（编译模式用） |
 | `src/config-store.js` | `data.json` 持久化、原子写、损坏文件轮转（max 5）、唯一性校验 | `update(mutator)` 是唯一写入入口；`checkUniqueness(endpoints, excludeId)` 校验 `(port, method, path)` |
-| `src/mock-engine.js` | 每端口 `http.createServer`，按 `port|method|path` 路由（经 `path-pattern.js` 两路分发：字面 path 走 exact Map，通配 path 走预排序通配桶）；按 `port.type` 派发 http/ws/tcp/udp | `start(endpoints, ports, services)`：ports 列表模式下只绑定启用端口、空端口也绑定（404）；**端口隔离**：一个端口 EADDRINUSE 不影响其他端口；`getStatus()` 返回 `{port: {state, reason?}}`；mock 端口实际绑定地址由 getter `bindHost` 按 `settings.allowLan` 实时求值，启动地址存 `baseHost` |
+| `src/mock-engine.js` | 每端口 `http.createServer` / `https.createServer`，按 `port|method|path` 路由（经 `path-pattern.js` 两路分发：字面 path 走 exact Map，通配 path 走预排序通配桶）；按 `port.type` 派发 http/ws/tcp/udp | `start(endpoints, ports, services)`：ports 列表模式下只绑定启用端口、空端口也绑定（404）；**端口隔离**：一个端口 EADDRINUSE 不影响其他端口；`getStatus()` 返回 `{port: {state, reason?}}`；mock 端口实际绑定地址由 getter `bindHost` 按 `settings.allowLan` 实时求值，启动地址存 `baseHost` |
 | `src/path-pattern.js` | HTTP path 段级通配：编译/匹配（回溯）/具体度排序/pattern 校验 | 纯函数无状态；`*` 单段、`**` 跨段（含零段）；`validatePattern` 供 api.js 抛 `INVALID_PATH` |
 | `src/capture.js` | TCP/UDP 抓包数据平面（`node:net`/`node:dgram`） | TCP 空闲 200ms 聚合成一条日志、断连 flush、`maxBodyBytes` 截断、连接上限 200；UDP 一 datagram 一条；**纯抓包不响应**；connect/disconnect 落事件日志；可选 `protocol`/`parse` 参数给 syslog 等协议复用（同 socket 不同解析层） |
 | `src/syslog.js` | Syslog 解析器（RFC 3164 / 5424） | 纯函数 `parseSyslog(buf)`；PRI 后 `/^1 /` 判 5424 否则 3164；解析失败兜底 raw；全程 try/catch 不抛错；导出 SEVERITY_NAMES / FACILITY_NAMES（RFC 5424 §6.2.1 表） |
@@ -147,10 +147,12 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 - `public/router.js` — hash 路由（`#/` 首页，`#/port/<port>` 详情——ws 端口渲染服务网格，`#/port/<port>/svc/<id>` WS 服务详情）。
 - `public/views/port-cards.js` — 首页端口卡片渲染 + 新建端口弹窗。
 - `public/views/port-detail.js` — 详情页端口页头交互（启用/改号/删除）。
+- `public/views/port-start-fail.js` — 端口启动失败对话框（原因文案与恢复提示）。
 - `public/views/ws-services.js` — WS 端口详情页服务卡片网格 + 新建服务弹窗。
 - `public/views/ws-import.js` — 导入 WSDL 弹窗（解析预览 + 合并确认）。
 - `public/views/ws-detail.js` — WS 服务详情页（operation 侧栏 + XML 响应编辑）。
 - `public/views/sftp-detail.js` — SFTP 端口详情页文件浏览器（列表/面包屑/新建/上传/下载/编辑/重命名/删除）。
+- `public/views/tls-settings.js` — 设置面板「HTTPS 证书」区块与替换证书对话框。
 - `public/editor.js` — CodeMirror 6 bootstrap（lang-json + lint + commands）。
 - `public/styles.css` — Cinematic Dark Glass 视觉方向（深色渐变 + 玻璃面板 + 靛蓝主色 + 背景光斑）。
 

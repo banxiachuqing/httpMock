@@ -65,6 +65,16 @@ beforeEach(async () => {
 });
 afterEach(async () => { await engine.stop(); dir.cleanup(); });
 const start = (ports = PORTS, services = [SERVICE]) => engine.start(ENDPOINTS, ports, services);
+// 短间隔轮询直到目标日志出现；超时时把日志快照带进错误信息，便于诊断
+async function waitForLog(predicate, { timeoutMs = 1000, intervalMs = 10 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const hit = logs.find(predicate);
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error(`等待日志超时 (${timeoutMs}ms)，当前日志快照: ${JSON.stringify(logs)}`);
+}
 
 describe('MockEngine HTTPS', () => {
   it('tls: true 的 HTTP 端口走 HTTPS：明文拿不到 mock 响应，带信任库按 IP、按域名都能访问', async () => {
@@ -117,7 +127,7 @@ describe('MockEngine HTTPS', () => {
   it('明文请求打到 HTTPS 端口 → 进程不崩，日志有一条带端口号的 warn', async () => {
     await start();
     await plainGet(TLS_PORT, '/w/abc').catch(() => {});
-    await new Promise((r) => setTimeout(r, 200));
+    await waitForLog((e) => e.level === 'warn' && e.message.includes(`port ${TLS_PORT} tls handshake failed`));
     expect(logs.filter((e) => e.level === 'warn' && e.message.includes(`port ${TLS_PORT} tls handshake failed`))).toHaveLength(1);
     expect((await tlsRequest({ port: TLS_PORT, path: '/w/abc', rejectUnauthorized: false })).status).toBe(200);
   });

@@ -1144,7 +1144,9 @@ function renderSystemLogEntry(entry) {
   `;
   row.querySelector(".log-path").textContent = entry.message || "—";
   row.querySelector(".log-ip").textContent = entry.source || "—";
-  row.querySelector(".log-result").textContent = "告警";
+  // 结果列按日志级别显示，不再把 info 级系统日志一律标成「告警」
+  const levelLabel = { info: "信息", warn: "告警", error: "错误" };
+  row.querySelector(".log-result").textContent = levelLabel[entry.level || "info"] || "信息";
   return row;
 }
 
@@ -1827,6 +1829,7 @@ function connectSSE() {
 // Settings
 // ============================================================
 function openSettings() {
+  if (!state.config) return; // 初始配置尚未加载完成时忽略点击，避免读取 settings 抛错
   els.storagePath.value = state.config.settings.storagePath;
   els.uiPort.value = state.config.settings.uiPort;
   els.theme.value = state.config.settings.theme ?? "system";
@@ -1836,7 +1839,7 @@ function openSettings() {
   els.mcpToggle.checked = state.config.settings.mcpEnabled === true;
   syncMcpExample();
   syncLanExample();
-  tlsSettings.load(); // 不 await：证书信息异步拉取并自行渲染
+  tlsSettings?.load(); // 不 await：证书信息异步拉取并自行渲染
   els.settingsModal.hidden = false;
 }
 function closeSettings() {

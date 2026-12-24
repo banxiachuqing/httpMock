@@ -67,7 +67,11 @@ async function applyTlsMigration(oldDir, newDir, names) {
   await fs.mkdir(`${newDir}/tls`, { recursive: true, mode: 0o700 });
   const written = [];
   try {
-    for (const name of names) { await fs.copyFile(`${oldDir}/tls/${name}`, `${newDir}/tls/${name}`); written.push(name); }
+    for (const name of names) {
+      // 先登记再拷贝：copyFile 中途失败可能已创建部分目标文件，避免清理时漏掉
+      written.push(name);
+      await fs.copyFile(`${oldDir}/tls/${name}`, `${newDir}/tls/${name}`);
+    }
   } catch (e) {
     for (const name of written) await fs.rm(`${newDir}/tls/${name}`, { force: true });
     throw e;
@@ -227,7 +231,12 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
           throw e;
         }
         try { await fs.unlink(oldFile); } catch {}
-        await fs.rm(`${oldDir}/tls`, { recursive: true, force: true }).catch(() => {});
+        await fs.rm(`${oldDir}/tls`, { recursive: true, force: true }).catch((e) => {
+          logBuffer?.push({
+            id: crypto.randomUUID(), timestamp: Date.now(), level: 'warn', source: 'engine',
+            message: `旧存储目录的 tls/ 清理失败: ${e.code || e.message}`,
+          });
+        });
       } else {
         await configStore.update((cfg) => applyConfigSettings(cfg, settings));
       }

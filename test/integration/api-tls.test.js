@@ -14,6 +14,7 @@ let pair, chain, encryptedKey, expiredPair;
 const file = (name) => fs.readFileSync(`${dir.path}/tls/${name}`, 'utf8');
 const exists = (name) => fs.existsSync(`${dir.path}/tls/${name}`);
 const fp = (cert) => new crypto.X509Certificate(cert).fingerprint256;
+const cannotTestFilePerms = process.platform === 'win32' || process.getuid?.() === 0;
 
 beforeAll(async () => {
   pair = await generateAutoCert([]);
@@ -107,6 +108,34 @@ describe('DELETE /api/tls/cert 与 POST /api/tls/regenerate', () => {
     expect(exists(CUSTOM_CERT_FILES.cert)).toBe(false);
     expect(engine.start).toHaveBeenCalledTimes(2);
     expect((await ctx.request.delete('/api/tls/cert')).status).toBe(200);
+    expect(engine.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('没有自定义证书时 DELETE 幂等且不重绑引擎', async () => {
+    await ctx.request.get('/api/tls'); // 顺带生成自动证书
+    const r = await ctx.request.delete('/api/tls/cert');
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ source: 'auto' });
+    expect(engine.start).not.toHaveBeenCalled();
+  });
+
+  it('先 PUT 自定义证书再 DELETE → 触发重绑', async () => {
+    await ctx.request.put('/api/tls/cert').send({ cert: pair.cert, key: pair.key });
+    expect(engine.start).toHaveBeenCalledTimes(1);
+    const r = await ctx.request.delete('/api/tls/cert');
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ source: 'auto' });
+    expect(engine.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('自定义证书文件不完整 → DELETE 后恢复并重绑引擎', async () => {
+    await ctx.request.get('/api/tls');
+    fs.writeFileSync(`${dir.path}/tls/${CUSTOM_CERT_FILES.cert}`, 'broken');
+    expect((await ctx.request.get('/api/tls')).status).toBe(500);
+    const r = await ctx.request.delete('/api/tls/cert');
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ source: 'auto' });
+    expect(engine.start).toHaveBeenCalledTimes(1);
   });
 
   it('重新生成 → 自动证书更换；自定义证书生效时 → 400 TLS_CUSTOM_ACTIVE', async () => {
@@ -132,14 +161,42 @@ describe('证书文件损坏与私钥泄漏面', () => {
     expect((await ctx.request.delete('/api/tls/cert')).body.source).toBe('auto');
   });
 
+  it.skipIf(cannotTestFilePerms)('自定义证书文件不可读 → GET 500 INVALID_CERT（消息不带路径），DELETE 后恢复', async () => {
+    await ctx.request.put('/api/tls/cert').send({ cert: pair.cert, key: pair.key });
+    const certPath = `${dir.path}/tls/${CUSTOM_CERT_FILES.cert}`;
+    fs.chmodSync(certPath, 0o000);
+    try {
+      const r = await ctx.request.get('/api/tls');
+      expect(r.status).toBe(500);
+      expect(r.body.code).toBe('INVALID_CERT');
+      expect(r.body.error).toMatch(/EACCES|EPERM/);
+      expect(r.body.error).not.toContain(dir.path);
+      expect(r.body.error).not.toContain(CUSTOM_CERT_FILES.cert);
+      expect(logs.some((e) => e.level === 'warn')).toBe(true);
+      expect(JSON.stringify(logs)).not.toContain(dir.path);
+      const del = await ctx.request.delete('/api/tls/cert');
+      expect(del.status).toBe(200);
+      expect(del.body.source).toBe('auto');
+      expect(exists(CUSTOM_CERT_FILES.cert)).toBe(false);
+    } finally {
+      try { fs.chmodSync(certPath, 0o600); } catch {}
+    }
+  });
+
   it('私钥不出现在响应与日志里', async () => {
-    await ctx.request.put('/api/tls/cert').send({ cert: chain.cert, key: chain.key });
+    const putRes = await ctx.request.put('/api/tls/cert').send({ cert: chain.cert, key: chain.key });
     const secret = chain.key.split('\n')[1].slice(0, 24);
     expect(secret.length).toBe(24);
-    for (const res of [await ctx.request.get('/api/tls'), await ctx.request.get('/api/config')]) {
+    // 先把 custom-cert.pem 改坏再 GET，触发 warn 日志，避免 logs 为空导致断言形同虚设
+    fs.writeFileSync(`${dir.path}/tls/${CUSTOM_CERT_FILES.cert}`, 'broken');
+    const broken = await ctx.request.get('/api/tls');
+    expect(broken.status).toBe(500);
+    expect(logs.length).toBeGreaterThan(0);
+    for (const res of [putRes, broken, await ctx.request.get('/api/config')]) {
       expect(JSON.stringify(res.body)).not.toContain('PRIVATE KEY');
       expect(JSON.stringify(res.body)).not.toContain(secret);
     }
+    expect(JSON.stringify(logs)).not.toContain('PRIVATE KEY');
     expect(JSON.stringify(logs)).not.toContain(secret);
   });
 });
