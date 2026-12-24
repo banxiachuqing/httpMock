@@ -10,14 +10,14 @@
 
 证书不要求被信任——自签即可。原始设计稿（2026-06-08）把 HTTPS 列为非目标，本次转正。
 
-**目标**：新建端口时可以启用 HTTPS；接口配置、路由、日志与明文端口完全一致，只有传输层加密。
+**目标**：新建或编辑端口时可以启用 / 关闭 HTTPS；接口配置、路由、日志与明文端口完全一致，只有传输层加密。
 HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
 
 ## 目标 / 非目标 / 反目标
 
 目标
 
-- 「HTTP 接口」「WebService (SOAP)」两类端口新建时可勾选启用 HTTPS；创建后不可更改。
+- 「HTTP 接口」「WebService (SOAP)」两类端口新建时或编辑端口时可开启 / 关闭 HTTPS。
 - HTTPS 端口上的接口匹配、通配、`{{$path:N}}`、状态码、表达式解析、请求日志与明文端口逐一相同。
 - WebService 端口启用 HTTPS 后，`?wsdl` 回写的地址为 `https://`（关键不变量 11 的语义不变）。
 - 证书默认自动生成（自签），不要求被信任；同时覆盖本机地址，使「只关掉 CA 校验、仍校验域名」的客户端也能通过。
@@ -32,7 +32,6 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
 - 不支持 `.pfx` / `.jks` / `.p12`：只收 PEM 文本（Node 与 Bun 均无内置的 PKCS#12 解析）；转换命令写进文档。
 - 不做双向认证（客户端证书）、HTTP/2、指定 TLS 版本或密码套件、按 SNI 分发多张证书。
 - 不按端口配置证书：全局一张，所有 HTTPS 端口共用。
-- 不在创建后切换端口的加密方式。
 
 反目标（做成这样就算失败）
 
@@ -95,7 +94,7 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
 ### 端口
 
 - `ports[].tls`：可选布尔，只在 `type` 为 `http` 或 `ws` 时允许；缺省即关闭。只有启用时实体才带这个字段，所以老数据与既有断言的形状不变，不改 schema 版本。
-- 创建后不可更改，与 `type` 同一口径：修改请求里出现 `tls` 即 `400 FIELD_IMMUTABLE`。
+- 新建时可选布尔；编辑端口（`PUT`）同样可选布尔：请求体不含 `tls` 时保持原值；非布尔 → `400 INVALID_VALUE`；当前 `type` 不是 `http` / `ws` → `400 INVALID_VALUE`；为 `true` 时实体写入 `tls: true`，为 `false` 时删除该键（保持只有启用时实体才带该字段的形状）。
 - 默认名不变（仍是 `API-N` / `WS-N`）。
 - 启用后引擎在该端口建 `https` 监听；接口路由、请求日志、停止与回收路径全部复用现有逻辑。
 - WebService 端口启用后，`?wsdl`（含骨架生成场景）回写的 `soap:address location` 为 `https://<访问时的 Host>/<服务路径>`。
@@ -167,13 +166,17 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
 │   创建后类型不可更改。…
 ├ (○) 启用 HTTPS（TLS）                               ← 新增
 │   加密传输，接口配置与 HTTP 完全一致。证书默认自动生成，调用方需跳过证书校验；
-│   可在「设置 → HTTPS 证书」查看或替换。创建后不可更改。
+│   可在「设置 → HTTPS 证书」查看或替换。创建后可在「编辑端口」里开启或关闭。
 ├ 名称             （可选）
 └ …
 ```
 
 - 切换类型时开关复位为未勾选。
 - 勾选开关时：若用户没有手改过端口号，预填改为 8443 起的第一个空闲端口；取消勾选则恢复 8080 起的预填。手改过的不动（沿用 `userEdited` 语义）。
+
+### 编辑端口弹窗
+
+通过端口卡片 ✎ 打开。类型为「HTTP 接口」或「WebService (SOAP)」时显示「启用 HTTPS（TLS）」开关（打开时按端口当前 `tls` 回填），其他类型隐藏该字段。保存时对 http / ws 端口始终附带布尔 `tls`（开启与关闭都发）；其他类型不带 `tls` 键。保存后立即生效；引擎运行中时会重新监听端口。
 
 ### 卡片与详情页页头
 
@@ -241,7 +244,7 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
   - 非布尔 → `400 INVALID_VALUE`。
   - `type` 不是 `http` / `ws` → `400 INVALID_VALUE`（`tls is only allowed for http and ws ports`）。
   - 为 `true` 时实体写入 `tls: true`；为 `false` 或缺省时不写该字段。
-- `PUT /api/ports/:port`：请求体出现 `tls` → `400 FIELD_IMMUTABLE`。
+- `PUT /api/ports/:port`：新增可选 `tls`（布尔）。缺省保持原值；非布尔 → `400 INVALID_VALUE`；当前 `type` 不是 `http` / `ws` → `400 INVALID_VALUE`（`tls is only allowed for http and ws ports`）；为 `true` 时实体写入 `tls: true`，为 `false` 时删除该键。`type` 仍不可改。
 - `GET /api/ports`、`GET /api/config` 原样带出。
 
 ### `/api/tls`（新模块 `src/api-tls.js`）
@@ -280,7 +283,7 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
 ### MCP
 
 - `create_port` 的入参增加 `tls`（布尔，可选），透传给 `POST /api/ports`；描述注明仅 `http` / `ws` 可用。
-- `update_port` 不加：加密方式不可改。工具数量不变，仍是 21 个。
+- `update_port` 的入参增加 `tls`（布尔，可选），透传给 `PUT /api/ports/:port`，可开启或关闭 HTTPS；描述注明仅 `http` / `ws` 可用。工具数量不变，仍是 21 个。
 
 ## 改动面
 
@@ -291,15 +294,15 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
 | `bun.lock`、`pnpm-lock.yaml` | 两个锁文件都已入库，CI 以 `--frozen-lockfile` 安装；新增依赖后都要更新 |
 | `src/tls-cert.js`（新） | 自动证书的生成；自定义证书的校验；证书信息描述；加载（含自动证书无效重建）、落盘、恢复、重新生成 |
 | `src/mock-engine.js` | http/ws 分支按 `tls` 选 `https` server；`createWsHandler` 增加协议参数决定回写地址；握手失败 warn；证书不可用时 HTTPS 端口失败原因 `INVALID_CERT` |
-| `src/api-ports.js` | `POST` 校验 `tls`；`PUT` 拒绝修改 |
+| `src/api-ports.js` | `POST` 校验 `tls`；`PUT` 支持可选 `tls` 开启 / 关闭 |
 | `src/api-tls.js`（新） | `/api/tls` 四个接口 |
 | `src/api.js` | 挂载 `registerTlsRoutes`（与 `:364` 一带的写法一致）；存储目录迁移时随迁 `tls/` |
-| `src/mcp-tools.js` | `create_port` 增加 `tls` |
-| `public/index.html` | 新建弹窗的开关；页头徽标；设置面板「HTTPS 证书」区块；「替换证书」对话框；局域网说明补一句「启用 HTTPS 的端口用 `https://`」 |
+| `src/mcp-tools.js` | `create_port` / `update_port` 增加 `tls` |
+| `public/index.html` | 新建弹窗与编辑弹窗的开关；页头徽标；设置面板「HTTPS 证书」区块；「替换证书」对话框；局域网说明补一句「启用 HTTPS 的端口用 `https://`」 |
 | `public/views/ws-services.js` | `serviceAddress` 按端口实体的 `tls` 输出 `https://`（`public/views/ws-detail.js` 经引用自动生效） |
 | `server.js` | 启动提示里局域网地址一行补充「启用 HTTPS 的端口用 `https://`」 |
-| `public/views/port-cards.js` | 开关按类型显隐与复位；8443 预填；提交带 `tls`；卡片徽标 |
-| `public/app.js` | `createPort` 透传 `tls`；页头徽标；打开设置时加载证书信息；四个动作；`els` 引用 |
+| `public/views/port-cards.js` | 新建弹窗：开关按类型显隐与复位、8443 预填、提交带 `tls`；编辑弹窗：开关按类型显隐、按当前 `tls` 回填、提交带 `tls`；卡片徽标 |
+| `public/app.js` | `createPort` 透传 `tls`；页头徽标；打开设置时加载证书信息；四个动作；`els` 引用（含编辑弹窗的 `tls` 开关） |
 | `public/views/port-start-fail.js` | 新增证书类失败文案；提示按原因区分 |
 | `public/styles.css` | `HTTPS` 徽标样式（与现有类型徽标同一体系） |
 | `CLAUDE.md`、`README.md` | 模块表、关键不变量、MCP 入参、HTTPS 用法小节（含 `.pfx` / `.jks` 转 PEM 的命令、证书文件位置、三类客户端的连接方式）；Node 下限口径（`CLAUDE.md` 技术栈一行） |
@@ -315,20 +318,20 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
   - 证书不可用时：HTTPS 端口 `failed` 且原因 `INVALID_CERT`，同轮的明文端口正常。
   - 明文请求打到 HTTPS 端口后日志里有一条 warn（Node 下）。
   - 替换证书后重绑，新连接拿到的是新证书。
-- 集成测试 `test/integration/api-ports.test.js`：`tls` 的合法组合与两类 `400`；`PUT` 带 `tls` 被拒；未启用时实体不带 `tls` 字段。
+- 集成测试 `test/integration/api-ports.test.js`：`tls` 的合法组合与两类 `400`；`PUT` 可开启 / 关闭 `tls`、缺省不变、非布尔与非 http / ws 类型被拒；未启用时实体不带 `tls` 字段。
 - 集成测试 `test/integration/api-tls.test.js`（新）：四个接口的正常路径与失败码；替换后引擎重绑；私钥不出现在任何响应与日志里。
-- `test/unit/mcp-tools.test.js`：`create_port` 透传 `tls`。
+- `test/unit/mcp-tools.test.js`：`create_port` / `update_port` 透传 `tls`。
 - 单元测试（参照 `test/unit/theme.test.js` 直接引用 `public/` 模块的做法）：`serviceAddress` 对启用 HTTPS 的端口输出 `https://`，明文端口不变。
 - 集成测试 `test/integration/api-config.test.js`：更换存储目录时 `tls/` 随迁；旧目录没有 `tls/` 时跳过；新目录已有同名文件时被拒。
 - 全量 `pnpm test`（端口实体形状相关断言需全量确认无连锁失败）。
-- 真实浏览器验收（ego-browser）：新建弹窗（开关显隐与复位、8443 预填、手改端口后不被覆写、创建结果）、卡片与页头徽标、设置区块的两种来源状态、替换证书对话框的成功与失败路径、下载、恢复与重新生成的确认、启动失败对话框文案、WebService 端口启用 HTTPS 后「复制地址」「复制 WSDL 地址」得到 `https://` 开头的地址；浏览器控制台与网络请求无报错；亮暗两套主题；1920 与 1440 两档宽度。由独立审查者再复查一遍。
+- 真实浏览器验收（ego-browser）：新建弹窗（开关显隐与复位、8443 预填、手改端口后不被覆写、创建结果）、编辑端口弹窗的 HTTPS 开关（显隐、回填、开启与关闭、徽标随动）、卡片与页头徽标、设置区块的两种来源状态、替换证书对话框的成功与失败路径、下载、恢复与重新生成的确认、启动失败对话框文案、WebService 端口启用 HTTPS 后「复制地址」「复制 WSDL 地址」得到 `https://` 开头的地址；浏览器控制台与网络请求无报错；亮暗两套主题；1920 与 1440 两档宽度。由独立审查者再复查一遍。
 - 端到端：`curl -k`、`curl --cacert`、Java 默认客户端导入信任库三类调用方访问 HTTPS 端口；SOAP 端口 `?wsdl` 的地址。
 - 编译产物：`bun build.mjs` 后用产物启动，建 HTTPS 端口并用 `curl -k` 验证（本设计阶段已单独验证 `selfsigned` 在编译单文件内可用，仍需在真实产物上复验）。
 
 ## 我的取舍（可改）
 
 1. **自动证书的配置**：CA 标记加 `keyCertSign`——依据是 Bun 客户端对不含 `keyCertSign` 的自签证书会拒绝。有效期取 10 年，避免 mock 用着用着证书过期。
-2. **创建后不可改加密方式**：与端口类型同一口径。以后需要的话，在端口的编辑弹窗里加一个开关即可。
+2. **创建后不可改加密方式**：追加（2026-12-24）：按用户要求，编辑端口时也可开启 / 关闭 HTTPS，原「创建后不可改」的取舍作废。
 3. **换证书后全部端口重绑**：沿用 `syncMockEngine`，不为「只重绑 HTTPS 端口」单写一套引擎逻辑——换证书是低频操作，行为与改任何配置相同。
 4. **不随局域网 IP 变化自动重新签发**：自动重签会悄悄换掉用户可能已经导入信任库的证书，反而让原本能通的调用方全部失败。改由面板上的「重新生成」手动处理，覆盖地址一栏能直接看出证书里有哪些地址。
 5. **HTTPS 请求日志不与 HTTP 区分**，不新增协议过滤项。

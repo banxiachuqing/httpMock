@@ -338,6 +338,9 @@ export function initEditPortDialog({ els, state, api, refreshAll }) {
     editing = p;
     els.editPortName.value = p.name || '';
     els.editPortNumber.value = String(p.port);
+    els.editPortTls.checked = p.tls === true;
+    const type = p.type || 'http';
+    els.editPortTlsField.hidden = !(type === 'http' || type === 'ws');
     els.editPortError.hidden = true;
     els.editPortModal.hidden = false;
     els.editPortName.focus();
@@ -358,8 +361,12 @@ export function initEditPortDialog({ els, state, api, refreshAll }) {
       return fail(`端口 ${port} 已存在`);
     }
     try {
-      // 一次 PUT 同时改号改名；名称留空（空白）由服务端按类型重新生成默认名
-      await api.updatePort(editing.port, { port, name: els.editPortName.value.trim() });
+      // 一次 PUT 同时改号改名；名称留空（空白）由服务端按类型重新生成默认名。
+      // 仅 http / ws 端口附带 tls（布尔，开启/关闭都发）；其他类型不带该键
+      const body = { port, name: els.editPortName.value.trim() };
+      const type = editing.type || 'http';
+      if (type === 'http' || type === 'ws') body.tls = els.editPortTls.checked;
+      await api.updatePort(editing.port, body);
       const renamed = port !== editing.port;
       close();
       await refreshAll(); // 改号级联 endpoints/services，全量重拉

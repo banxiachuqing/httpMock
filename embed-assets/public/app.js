@@ -519,6 +519,8 @@ const els = {
   editPortName: $("#editPortName"),
   editPortNumber: $("#editPortNumber"),
   editPortError: $("#editPortError"),
+  editPortTls: $("#editPortTls"),
+  editPortTlsField: $("#editPortTlsField"),
   portStartFailModal: $("#portStartFailModal"),
   portStartFailBackdrop: $("#portStartFailBackdrop"),
   portStartFailClose: $("#portStartFailClose"),

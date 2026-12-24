@@ -138,7 +138,7 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 | `src/api-sftp.js` | `/api/sftp/:port/*` 文件管理 REST | 直接操作磁盘，不依赖引擎运行状态；路径校验复用 `sftp-fs.js` |
 | `src/api-tls.js` | `/api/tls` 证书查看 / 替换 / 恢复 / 重新生成 | 私钥永不出响应；变更后 `syncMockEngine` |
 
-**MCP**：`src/mcp-tools.js` 定义全部工具（与 REST 路由 1:1 映射）。共 21 个工具：新增 `list_sftp_files` / `get_sftp_file` / `put_sftp_file` / `delete_sftp_file`；`create_port`/`update_port` 支持 `sftp` 凭据。`create_port` 支持 `tls`（仅 http / ws 类型）。
+**MCP**：`src/mcp-tools.js` 定义全部工具（与 REST 路由 1:1 映射）。共 21 个工具：新增 `list_sftp_files` / `get_sftp_file` / `put_sftp_file` / `delete_sftp_file`；`create_port`/`update_port` 支持 `sftp` 凭据。`create_port` / `update_port` 支持 `tls`（仅 http / ws 类型）。
 
 ### 前端（零构建）
 
@@ -183,13 +183,13 @@ test/
 6. **端口一等实体**：`data.json` v2 含 `ports: [{port, enabled}]`（v3 起加 `type`；另有可选 `name` 展示名——创建/补建时留空则按类型自动生成 `API-N`/`WS-N`/`TCP-N`/`UDP-N`/`SYSLOG-N`/`SFTP-N`，规则见 `src/port-name.js`，名称非唯一、非标识符）；v1 数据加载时自动迁移。禁用端口不随启动绑定；空端口绑定后全返回 404。
 7. **端点自动补建端口**：`POST/PUT /api/endpoints` 引用未知端口时自动创建 `{port, enabled: true}`，保证不存在"有接口但端口实体缺失"的状态。
 8. **桌面壳只碰进程生命周期**：src-tauri/ 不得引入 mock 业务逻辑；sidecar 协议行（MOCK_READY/MOCK_ERROR）改动必须同步更新 src-tauri/src/sidecar.rs 的 parse_handshake_line。
-9. **端口分类型**：`type: 'http'|'ws'|'tcp'|'udp'|'syslog'|'sftp'` 创建后不可改；资源类型必须与端口类型匹配（`PORT_TYPE_MISMATCH`——`assertHttpPort` 对一切非 http 类型拒挂端点）。tcp/udp/syslog 为纯抓包端口：无 endpoints/services 实体，同端口号跨类型也不并存（端口号全局唯一）。syslog 复用 UDP 捕获路径，注入 `protocol:'syslog'` + `parse:parseSyslog` 给 entry 挂 `syslog` 字段；record 仍记 `'udp'`，stop/隔离/状态零改动。sftp 端口有 `sftp: { username, password, rootDir }`，固定账号密码认证，虚拟目录位于 `<storage>/sftp/<rootDir>`。http / ws 端口可带可选 `tls: true` 启用 HTTPS（仅启用时写入，创建后不可改；引擎只认 `=== true`）。
+9. **端口分类型**：`type: 'http'|'ws'|'tcp'|'udp'|'syslog'|'sftp'` 创建后不可改；资源类型必须与端口类型匹配（`PORT_TYPE_MISMATCH`——`assertHttpPort` 对一切非 http 类型拒挂端点）。tcp/udp/syslog 为纯抓包端口：无 endpoints/services 实体，同端口号跨类型也不并存（端口号全局唯一）。syslog 复用 UDP 捕获路径，注入 `protocol:'syslog'` + `parse:parseSyslog` 给 entry 挂 `syslog` 字段；record 仍记 `'udp'`，stop/隔离/状态零改动。sftp 端口有 `sftp: { username, password, rootDir }`，固定账号密码认证，虚拟目录位于 `<storage>/sftp/<rootDir>`。http / ws 端口可带可选 `tls: true` 启用 HTTPS（仅启用时写入；`POST` 可设，`PUT` 可开启或关闭，缺省保持原值、`tls: false` 删除该键、非 http/ws 拒绝；引擎只认 `=== true`）。
 10. **WS 路由优先级**：`?wsdl` > SOAPAction 精确 > action 末段 > Body localName > Fault；匹配大小写敏感。
 11. **WSDL 分发必须重写地址**：`?wsdl` 返回时 `soap:address location` 重写为 mock 自身地址（含骨架生成场景）。
 12. **`GET /api/config` 不含 `services[].wsdl` 原文**（只有 `hasWsdl`）；存储层完整保留。
 13. **HTTP path 通配**：`*` 独占一段匹配单段、`**` 独占一段跨段（含零段）；路由优先级 = 精确 > 具体度（逐段从左到右：字面 > `*` > `**`，全同则段数多者胜）> 配置顺序；`{{$path:N}}` 按通配段从左到右编号回显，仅 http 端口有效；非法 pattern（段内部分通配如 `fo*`）入库即 400。
 14. **局域网访问开关**：`settings.allowLan === true` 且启动地址为回环时 mock 端口绑定 `0.0.0.0`，否则绑定启动地址；管理界面（控制平面）监听地址永不受开关影响。开关值变化的 `PATCH /api/config` 必须联动 `syncMockEngine`，值未变时不得重绑（重绑会掐断 SFTP/TCP 连接）；显式 `MOCK_HOST` 等非回环启动地址不受开关影响。
-15. **HTTPS 端口**：`ports[].tls === true` 的 http / ws 端口由 `https.createServer` 提供服务，接口路由与日志与明文一致；全局一张证书存于 `<storage>/tls/`（`custom-*` 优先于 `auto-*`），私钥不进 `data.json`、不出现在任何响应与日志；`?wsdl` 与界面「复制地址」对这类端口输出 `https://`；证书经 `/api/tls` 替换 / 恢复 / 重新生成后走 `syncMockEngine` 重绑；交给 `https.createServer` 的 `cert` 一律是拼接字符串，不传数组。
+15. **HTTPS 端口**：`ports[].tls === true` 的 http / ws 端口由 `https.createServer` 提供服务（创建或编辑时设置，`PUT /api/ports/:port` 可传可选布尔 `tls` 开启 / 关闭），接口路由与日志与明文一致；全局一张证书存于 `<storage>/tls/`（`custom-*` 优先于 `auto-*`），私钥不进 `data.json`、不出现在任何响应与日志；`?wsdl` 与界面「复制地址」对这类端口输出 `https://`；证书经 `/api/tls` 替换 / 恢复 / 重新生成后走 `syncMockEngine` 重绑；交给 `https.createServer` 的 `cert` 一律是拼接字符串，不传数组。
 
 ---
 

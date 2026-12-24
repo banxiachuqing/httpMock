@@ -109,7 +109,7 @@ export function createMcpTools({ call }) {
     },
     {
       name: 'update_port',
-      description: '更新端口：改号（级联迁移其下端点与 WS 服务）、改名或启用/停用；type 不可改',
+      description: '更新端口：改号（级联迁移其下端点与 WS 服务）、改名、启用/停用或开启/关闭 HTTPS；type 不可改',
       inputSchema: {
         type: 'object',
         properties: {
@@ -117,16 +117,17 @@ export function createMcpTools({ call }) {
           newPort: { ...PORT_SCHEMA, description: '新端口号（改号时提供，1-65535）' },
           name: { type: 'string', description: '端口名称（改名时提供；传空字符串则重新生成默认名）' },
           enabled: { type: 'boolean', description: '启用/停用该端口' },
+          tls: { type: 'boolean', description: '开启或关闭 HTTPS（TLS），仅 http / ws 类型可用' },
           sftp: SFTP_CONFIG_SCHEMA,
         },
         required: ['port'],
         additionalProperties: false,
       },
       handler: (_c, a) => {
-        // newPort 映射为 REST body.port（改号）；name/enabled/sftp 透传（省略时不带键）
+        // newPort 映射为 REST body.port（改号）；name/enabled/tls/sftp 透传（省略时不带键）
         const body = a.newPort !== undefined
-          ? { port: a.newPort, ...pick(a, ['name', 'enabled', 'sftp']) }
-          : pick(a, ['name', 'enabled', 'sftp']);
+          ? { port: a.newPort, ...pick(a, ['name', 'enabled', 'tls', 'sftp']) }
+          : pick(a, ['name', 'enabled', 'tls', 'sftp']);
         return call('PUT', `/api/ports/${a.port}`, body);
       },
     },

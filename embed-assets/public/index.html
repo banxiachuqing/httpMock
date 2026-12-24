@@ -779,7 +779,7 @@
             <input type="checkbox" id="newPortTls" />
             <span class="toggle-label">启用 HTTPS（TLS）</span>
           </label>
-          <p class="field-hint">加密传输，接口配置与 HTTP 完全一致。证书默认自动生成，调用方需跳过证书校验；可在「设置 → HTTPS 证书」查看或替换。创建后不可更改。</p>
+          <p class="field-hint">加密传输，接口配置与 HTTP 完全一致。证书默认自动生成，调用方需跳过证书校验；可在「设置 → HTTPS 证书」查看或替换。创建后可在「编辑端口」里开启或关闭。</p>
         </div>
         <div class="field field-wide" id="newPortSftpFields" hidden>
           <label for="newPortSftpUser">SFTP 用户名</label>
@@ -826,6 +826,13 @@
           <input type="number" id="editPortNumber" class="input mono" min="1" max="65535" />
           <p class="field-hint">1–65535 的整数，不能与其他端口重复；修改后其下接口/服务一并迁移。</p>
           <p class="field-hint field-error" id="editPortError" hidden></p>
+        </div>
+        <div class="field field-wide" id="editPortTlsField" hidden>
+          <label class="toggle" for="editPortTls">
+            <input type="checkbox" id="editPortTls" />
+            <span class="toggle-label">启用 HTTPS（TLS）</span>
+          </label>
+          <p class="field-hint">加密传输，接口 / 服务的配置不变。保存后立即生效；引擎运行中时会重新监听端口。</p>
         </div>
       </div>
       <div class="modal-footer">

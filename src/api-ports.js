@@ -122,11 +122,19 @@ export function registerPortRoutes(app, { configStore, mockEngine, notifyConfigC
       const current = configStore.config.ports.find((p) => p.port === oldPort);
       if (!current) throw new AppError(404, 'NOT_FOUND', 'port not found');
 
-      const { port: newPortRaw, enabled, type, name: nameRaw, sftp: sftpRaw } = req.body || {};
+      const { port: newPortRaw, enabled, type, name: nameRaw, sftp: sftpRaw, tls: tlsRaw } = req.body || {};
       if (type !== undefined) {
         throw new AppError(400, 'FIELD_IMMUTABLE', 'port type cannot be changed');
       }
-      if (req.body?.tls !== undefined) throw new AppError(400, 'FIELD_IMMUTABLE', 'port tls cannot be changed');
+      // tls 可选：缺省保持原值；非布尔或非 http/ws 类型拒绝（与 POST 同口径）
+      let tlsUpdate;
+      if (tlsRaw !== undefined) {
+        if (typeof tlsRaw !== 'boolean') throw new AppError(400, 'INVALID_VALUE', 'tls must be a boolean');
+        if (current.type !== 'http' && current.type !== 'ws') {
+          throw new AppError(400, 'INVALID_VALUE', 'tls is only allowed for http and ws ports');
+        }
+        tlsUpdate = tlsRaw;
+      }
       let newPort = oldPort;
       if (newPortRaw !== undefined) {
         newPort = parsePortNumber(newPortRaw);
@@ -160,6 +168,8 @@ export function registerPortRoutes(app, { configStore, mockEngine, notifyConfigC
           const next = { ...p, port: newPort, enabled: newEnabled };
           if (renamedTo !== undefined) next.name = renamedTo;
           if (sftpUpdate) next.sftp = { ...p.sftp, ...sftpUpdate };
+          if (tlsUpdate === true) next.tls = true;
+          else if (tlsUpdate === false) delete next.tls;
           return next;
         }));
         if (newPort !== oldPort) {
