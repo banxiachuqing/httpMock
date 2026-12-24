@@ -695,10 +695,60 @@
             <button class="btn btn-ghost" id="settingsMcpCopy" type="button">复制配置</button>
           </div>
         </div>
+        <div class="field field-wide" id="settingsTls">
+          <label>HTTPS 证书</label>
+          <p class="field-hint">所有启用 HTTPS 的端口共用这一张证书。这里的操作立即生效，不需要点「保存」；引擎运行中时会重新监听全部 mock 端口。</p>
+          <p class="field-hint" id="settingsTlsStatus">正在读取…</p>
+          <p class="field-hint mono" id="settingsTlsSubject" hidden></p>
+          <p class="field-hint mono" id="settingsTlsSan" hidden></p>
+          <p class="field-hint mono" id="settingsTlsFingerprint" hidden></p>
+          <div class="settings-tls-actions" id="settingsTlsActions" hidden>
+            <button class="btn btn-ghost" type="button" id="settingsTlsDownload">下载证书</button>
+            <button class="btn btn-ghost" type="button" id="settingsTlsReplace">替换证书…</button>
+            <button class="btn btn-ghost" type="button" id="settingsTlsReset">重新生成</button>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" id="settingsCancel">取消</button>
         <button class="btn btn-primary" id="settingsSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 替换 HTTPS 证书对话框 -->
+  <div class="modal" id="tlsReplaceModal" hidden>
+    <div class="modal-backdrop" id="tlsReplaceBackdrop"></div>
+    <div class="modal-panel" role="dialog" aria-labelledby="tlsReplaceTitle" aria-modal="true">
+      <div class="modal-header">
+        <h2 class="section-label" id="tlsReplaceTitle">替换 HTTPS 证书</h2>
+        <button class="btn btn-icon" id="tlsReplaceClose" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field field-wide tls-replace-field">
+          <label for="tlsReplaceCert">证书（PEM，可含证书链）</label>
+          <textarea id="tlsReplaceCert" class="input mono" rows="8" spellcheck="false"></textarea>
+          <input type="file" id="tlsReplaceCertFile" accept=".pem,.crt,.cer,.cert" hidden />
+          <div class="tls-replace-file-actions">
+            <button class="btn btn-ghost btn-sm" type="button" id="tlsReplaceCertPick">选择文件</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="tlsReplaceCertClear">清空</button>
+          </div>
+        </div>
+        <div class="field field-wide tls-replace-field">
+          <label for="tlsReplaceKey">私钥（PEM 明文，不支持带口令）</label>
+          <textarea id="tlsReplaceKey" class="input mono" rows="8" spellcheck="false" autocomplete="off"></textarea>
+          <input type="file" id="tlsReplaceKeyFile" accept=".pem,.key" hidden />
+          <div class="tls-replace-file-actions">
+            <button class="btn btn-ghost btn-sm" type="button" id="tlsReplaceKeyPick">选择文件</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="tlsReplaceKeyClear">清空</button>
+          </div>
+          <p class="field-hint">两项都必填。私钥只保存在本机数据目录，不会出现在日志里。</p>
+        </div>
+        <p class="field-hint field-error" id="tlsReplaceError" hidden></p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="tlsReplaceCancel">取消</button>
+        <button class="btn btn-primary" id="tlsReplaceSave">替换</button>
       </div>
     </div>
   </div>

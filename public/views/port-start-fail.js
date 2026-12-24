@@ -5,6 +5,13 @@ import { showToast } from '../toast.js';
 const REASON_LABEL = {
   EADDRINUSE: '被占用',
   EACCES: '特权端口（权限不足，需 ≥1024 或 root）',
+  INVALID_CERT: 'HTTPS 证书无效',
+};
+
+// 非占用类失败的排查提示；未列出的原因不展示提示（不再一律套用特权端口文案）
+const REASON_HINT = {
+  EACCES: '特权端口无法靠结束进程解决，请改为 ≥1024 的端口',
+  INVALID_CERT: '请到『设置 → HTTPS 证书』重新生成或恢复自动生成',
 };
 
 export function initPortStartFailDialog({ els, state, api, onResolved }) {
@@ -52,8 +59,10 @@ export function initPortStartFailDialog({ els, state, api, onResolved }) {
       } catch {
         occupierEl.textContent = '占用进程信息获取失败';
       }
+    } else if (REASON_HINT[reason]) {
+      occupierEl.textContent = REASON_HINT[reason];
     } else {
-      occupierEl.textContent = '特权端口无法靠结束进程解决，请改为 ≥1024 的端口';
+      occupierEl.hidden = true;
     }
 
     // 操作区：改号（所有失败都可）+ 强制启动（仅被占用且平台支持）

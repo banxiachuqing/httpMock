@@ -979,6 +979,14 @@ body.resizing {
 }
 .field-hint .mono { color: var(--text-secondary); }
 .settings-hint { color: var(--text-dim); font-size: 11px; margin-left: 8px; font-family: var(--mono, ui-monospace, SFMono-Regular, monospace); }
+/* 设置面板「HTTPS 证书」区块 */
+.settings-tls-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+#settingsTls .field-hint { overflow-wrap: anywhere; }
+.settings-tls-actions .btn:disabled,
+#tlsReplaceModal .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+/* 替换证书对话框：多行 PEM 文本域与文件按钮行 */
+.tls-replace-field .input { height: auto; min-height: 140px; padding: var(--s-2) var(--s-3); resize: vertical; line-height: 1.5; }
+.tls-replace-file-actions { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-1); }
 
 /* ============================================================
    Editor body — JSON editor
