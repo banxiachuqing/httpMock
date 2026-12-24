@@ -1218,7 +1218,7 @@ git commit -m "feat(tls): 新增 /api/tls 证书接口，存储目录迁移时�
 `public/views/port-cards.js`：
 
 3. `initNewPortDialog` 里的 `suggestedPort` 增加 `tls` 参数：`nextFreePort(state.ports, type === 'syslog' ? 514 : type === 'sftp' ? 2222 : tls ? 8443 : 8080)`。
-4. `open()`：在 `els.newPortSftpFields.hidden = true;` 之后加 `els.newPortTls.checked = false;` 与 `els.newPortTlsField.hidden = true;`。
+4. `open()`：在 `els.newPortSftpFields.hidden = true;` 之后加 `els.newPortTls.checked = false;` 与 `els.newPortTlsField.hidden = false;`（打开时类型重置为 `http`，开关字段应显示——原写 `true` 是笔误，与验收项 1 矛盾）。
 5. 类型的 `change` 处理：`els.newPortTls.checked = false;`（切换类型时开关复位）；`els.newPortTlsField.hidden = !(e.target.value === 'http' || e.target.value === 'ws');`；预填端口改为 `suggestedPort(e.target.value, false)`。
 6. 新增 `els.newPortTls` 的 `change` 处理：`els.newPortError.hidden = true;`；未手改端口号时（`els.newPortNumber.dataset.userEdited !== '1'`）把 `els.newPortNumber.value` 设为 `suggestedPort(当前类型, els.newPortTls.checked)`。
 7. `submit`：`const tls = (type === 'http' || type === 'ws') && els.newPortTls.checked;`，调用 `api.createPort(port, type, els.newPortName.value.trim(), sftp, tls)`。
