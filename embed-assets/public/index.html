@@ -105,6 +105,7 @@
     <button class="btn btn-ghost btn-sm" id="backToHomeBtn">← 返回端口列表</button>
     <span class="port-header-number mono" id="portHeaderNumber">:—</span>
     <span class="port-header-name" id="portHeaderName"></span>
+    <span class="port-type-badge port-tls-badge" id="portHeaderTls" hidden>HTTPS</span>
     <label class="toggle">
       <input type="checkbox" id="portEnabledToggle" />
       <span class="toggle-label">启用</span>
@@ -677,7 +678,7 @@
           <div id="settingsLanExample" hidden>
             <p class="field-hint">本机局域网地址：</p>
             <p class="field-hint mono" id="settingsLanAddrs"></p>
-            <p class="field-hint">其他设备通过 <span class="mono">http://&lt;局域网地址&gt;:&lt;端口&gt;</span> 访问；多个地址时优先选 Wi-Fi / 以太网的地址。SFTP 端口的凭据与文件也会对局域网可见。</p>
+            <p class="field-hint">其他设备通过 <span class="mono">http://&lt;局域网地址&gt;:&lt;端口&gt;</span> 访问（启用 HTTPS 的端口用 <span class="mono">https://</span>）；多个地址时优先选 Wi-Fi / 以太网的地址。SFTP 端口的凭据与文件也会对局域网可见。</p>
           </div>
         </div>
         <div class="field field-wide">
@@ -694,10 +695,60 @@
             <button class="btn btn-ghost" id="settingsMcpCopy" type="button">复制配置</button>
           </div>
         </div>
+        <div class="field field-wide" id="settingsTls">
+          <label>HTTPS 证书</label>
+          <p class="field-hint">所有启用 HTTPS 的端口共用这一张证书。这里的操作立即生效，不需要点「保存」；引擎运行中时会重新监听全部 mock 端口。</p>
+          <p class="field-hint" id="settingsTlsStatus">正在读取…</p>
+          <p class="field-hint mono" id="settingsTlsSubject" hidden></p>
+          <p class="field-hint mono" id="settingsTlsSan" hidden></p>
+          <p class="field-hint mono" id="settingsTlsFingerprint" hidden></p>
+          <div class="settings-tls-actions" id="settingsTlsActions" hidden>
+            <button class="btn btn-ghost" type="button" id="settingsTlsDownload">下载证书</button>
+            <button class="btn btn-ghost" type="button" id="settingsTlsReplace">替换证书…</button>
+            <button class="btn btn-ghost" type="button" id="settingsTlsReset">重新生成</button>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" id="settingsCancel">取消</button>
         <button class="btn btn-primary" id="settingsSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 替换 HTTPS 证书对话框 -->
+  <div class="modal" id="tlsReplaceModal" hidden>
+    <div class="modal-backdrop" id="tlsReplaceBackdrop"></div>
+    <div class="modal-panel" role="dialog" aria-labelledby="tlsReplaceTitle" aria-modal="true">
+      <div class="modal-header">
+        <h2 class="section-label" id="tlsReplaceTitle">替换 HTTPS 证书</h2>
+        <button class="btn btn-icon" id="tlsReplaceClose" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field field-wide tls-replace-field">
+          <label for="tlsReplaceCert">证书（PEM，可含证书链）</label>
+          <textarea id="tlsReplaceCert" class="input mono" rows="8" spellcheck="false"></textarea>
+          <input type="file" id="tlsReplaceCertFile" accept=".pem,.crt,.cer,.cert" hidden />
+          <div class="tls-replace-file-actions">
+            <button class="btn btn-ghost btn-sm" type="button" id="tlsReplaceCertPick">选择文件</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="tlsReplaceCertClear">清空</button>
+          </div>
+        </div>
+        <div class="field field-wide tls-replace-field">
+          <label for="tlsReplaceKey">私钥（PEM 明文，不支持带口令）</label>
+          <textarea id="tlsReplaceKey" class="input mono" rows="8" spellcheck="false" autocomplete="off"></textarea>
+          <input type="file" id="tlsReplaceKeyFile" accept=".pem,.key" hidden />
+          <div class="tls-replace-file-actions">
+            <button class="btn btn-ghost btn-sm" type="button" id="tlsReplaceKeyPick">选择文件</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="tlsReplaceKeyClear">清空</button>
+          </div>
+          <p class="field-hint">两项都必填。私钥只保存在本机数据目录，不会出现在日志里。</p>
+        </div>
+        <p class="field-hint field-error" id="tlsReplaceError" hidden></p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="tlsReplaceCancel">取消</button>
+        <button class="btn btn-primary" id="tlsReplaceSave">替换</button>
       </div>
     </div>
   </div>
@@ -722,6 +773,13 @@
             <option value="sftp">SFTP 文件服务</option>
           </select>
           <p class="field-hint">创建后类型不可更改。抓包/Syslog 端口只接收并记录数据，不返回响应。</p>
+        </div>
+        <div class="field field-wide" id="newPortTlsField" hidden>
+          <label class="toggle" for="newPortTls">
+            <input type="checkbox" id="newPortTls" />
+            <span class="toggle-label">启用 HTTPS（TLS）</span>
+          </label>
+          <p class="field-hint">加密传输，接口配置与 HTTP 完全一致。证书默认自动生成，调用方需跳过证书校验；可在「设置 → HTTPS 证书」查看或替换。创建后不可更改。</p>
         </div>
         <div class="field field-wide" id="newPortSftpFields" hidden>
           <label for="newPortSftpUser">SFTP 用户名</label>

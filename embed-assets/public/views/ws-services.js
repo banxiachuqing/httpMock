@@ -3,12 +3,13 @@ import { navigate } from '../router.js';
 import { showToast } from '../toast.js';
 import { confirmDialog } from '../confirm-dialog.js';
 
-/** 服务的访问地址（注意：UI 端口 ≠ mock 端口，必须用 service.port） */
-export function serviceAddress(s) {
-  return `${location.protocol}//${location.hostname}:${s.port}${s.path}`;
+/** 服务的访问地址（注意：UI 端口 ≠ mock 端口，必须用 service.port）。端口启用了 HTTPS 时协议用 https */
+export function serviceAddress(s, ports = []) {
+  const tls = ports.find((p) => p.port === s.port)?.tls === true;
+  return `${tls ? 'https:' : location.protocol}//${location.hostname}:${s.port}${s.path}`;
 }
 
-function buildServiceCard(s, { api, onImport, onChanged }) {
+function buildServiceCard(s, { api, onImport, onChanged, state }) {
   const card = document.createElement('article');
   card.className = 'port-card service-card';
   card.dataset.serviceId = s.id;
@@ -61,8 +62,8 @@ function buildServiceCard(s, { api, onImport, onChanged }) {
     return b;
   };
   actions.append(
-    mkBtn('复制地址', '复制服务地址', () => navigator.clipboard.writeText(serviceAddress(s))),
-    mkBtn('?wsdl', '复制 WSDL 地址', () => navigator.clipboard.writeText(`${serviceAddress(s)}?wsdl`)),
+    mkBtn('复制地址', '复制服务地址', () => navigator.clipboard.writeText(serviceAddress(s, state.ports))),
+    mkBtn('?wsdl', '复制 WSDL 地址', () => navigator.clipboard.writeText(`${serviceAddress(s, state.ports)}?wsdl`)),
     mkBtn('导入', '导入 / 替换 WSDL', () => onImport(s)),
     mkBtn('删除', '删除服务', async () => {
       if (
@@ -107,7 +108,7 @@ export function renderServiceCards(state, { grid, countEl, api, onNewService, on
     grid.appendChild(hint);
   }
   for (const s of services) {
-    grid.appendChild(buildServiceCard(s, { api, onImport, onChanged }));
+    grid.appendChild(buildServiceCard(s, { api, onImport, onChanged, state }));
   }
   const newCard = document.createElement('button');
   newCard.type = 'button';

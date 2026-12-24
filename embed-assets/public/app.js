@@ -14,6 +14,7 @@ import { startRouter, navigate } from "./router.js";
 import { renderPortCards, initNewPortDialog, initEditPortDialog } from "./views/port-cards.js";
 import { renderPortHeader, initPortDetail } from "./views/port-detail.js";
 import { initPortStartFailDialog } from "./views/port-start-fail.js";
+import { initTlsSettings } from "./views/tls-settings.js";
 import {
   renderServiceCards,
   initNewServiceDialog,
@@ -33,6 +34,15 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 // ============================================================
 // API client
 // ============================================================
+// /api/tls 共用请求：非 2xx 时抛出带服务端 code 的 Error，供界面区分失败原因
+async function tlsRequest(path, options) {
+  const r = await fetch(path, options);
+  const json = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw Object.assign(new Error(json.error || "证书操作失败"), { code: json.code });
+  }
+  return json;
+}
 const api = {
   async getConfig() {
     return (await fetch("/api/config")).json();
@@ -48,6 +58,23 @@ const api = {
   },
   async getLanAddresses() {
     return (await fetch("/api/lan-addresses")).json();
+  },
+  // HTTPS 证书（/api/tls）
+  async getTls() {
+    return tlsRequest("/api/tls");
+  },
+  async replaceTlsCert({ cert, key }) {
+    return tlsRequest("/api/tls/cert", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cert, key }),
+    });
+  },
+  async clearTlsCert() {
+    return tlsRequest("/api/tls/cert", { method: "DELETE" });
+  },
+  async regenerateTls() {
+    return tlsRequest("/api/tls/regenerate", { method: "POST" });
   },
   async listEndpoints() {
     return (await fetch("/api/endpoints")).json();
@@ -90,9 +117,10 @@ const api = {
   async listPorts() {
     return (await fetch("/api/ports")).json();
   },
-  async createPort(port, type = "http", name = "", sftp) {
+  async createPort(port, type = "http", name = "", sftp, tls = false) {
     const body = { port, type, name };
     if (sftp) body.sftp = sftp;
+    if (tls) body.tls = true;
     const r = await fetch("/api/ports", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -367,6 +395,32 @@ const els = {
   mcpCopy: $("#settingsMcpCopy"),
   maxBodyHint: $("#settingsMaxBodyHint"),
   theme: $("#settingsTheme"),
+  // 设置面板「HTTPS 证书」区块
+  settingsTls: $("#settingsTls"),
+  settingsTlsStatus: $("#settingsTlsStatus"),
+  settingsTlsSubject: $("#settingsTlsSubject"),
+  settingsTlsSan: $("#settingsTlsSan"),
+  settingsTlsFingerprint: $("#settingsTlsFingerprint"),
+  settingsTlsActions: $("#settingsTlsActions"),
+  settingsTlsDownload: $("#settingsTlsDownload"),
+  settingsTlsReplace: $("#settingsTlsReplace"),
+  settingsTlsReset: $("#settingsTlsReset"),
+  // 替换 HTTPS 证书对话框
+  tlsReplaceModal: $("#tlsReplaceModal"),
+  tlsReplaceBackdrop: $("#tlsReplaceBackdrop"),
+  tlsReplaceTitle: $("#tlsReplaceTitle"),
+  tlsReplaceClose: $("#tlsReplaceClose"),
+  tlsReplaceCert: $("#tlsReplaceCert"),
+  tlsReplaceCertFile: $("#tlsReplaceCertFile"),
+  tlsReplaceCertPick: $("#tlsReplaceCertPick"),
+  tlsReplaceCertClear: $("#tlsReplaceCertClear"),
+  tlsReplaceKey: $("#tlsReplaceKey"),
+  tlsReplaceKeyFile: $("#tlsReplaceKeyFile"),
+  tlsReplaceKeyPick: $("#tlsReplaceKeyPick"),
+  tlsReplaceKeyClear: $("#tlsReplaceKeyClear"),
+  tlsReplaceError: $("#tlsReplaceError"),
+  tlsReplaceCancel: $("#tlsReplaceCancel"),
+  tlsReplaceSave: $("#tlsReplaceSave"),
 
   // Log detail dialog
   logDetail: $("#log-detail"),
@@ -403,6 +457,7 @@ const els = {
   backToHomeBtn: $("#backToHomeBtn"),
   portHeaderNumber: $("#portHeaderNumber"),
   portHeaderName: $("#portHeaderName"),
+  portHeaderTls: $("#portHeaderTls"),
   portStatusLed: $("#portStatusLed"),
   portNotFound: $("#portNotFound"),
   portNotFoundBack: $("#portNotFoundBack"),
@@ -418,6 +473,8 @@ const els = {
   newPortNumber: $("#newPortNumber"),
   newPortName: $("#newPortName"),
   newPortError: $("#newPortError"),
+  newPortTlsField: $("#newPortTlsField"),
+  newPortTls: $("#newPortTls"),
   // SFTP 端口：新建弹窗凭据字段 + 详情页骨架 / 弹窗
   viewSftpPort: $("#viewSftpPort"),
   newPortSftpFields: $("#newPortSftpFields"),
@@ -859,6 +916,7 @@ let editPortDialog = null;
 let startFailDialog = null;
 let newServiceDialog = null;
 let importWsdlDialog = null;
+let tlsSettings = null;
 
 function renderHome() {
   renderPortCards(state, {
@@ -1778,6 +1836,7 @@ function openSettings() {
   els.mcpToggle.checked = state.config.settings.mcpEnabled === true;
   syncMcpExample();
   syncLanExample();
+  tlsSettings.load(); // 不 await：证书信息异步拉取并自行渲染
   els.settingsModal.hidden = false;
 }
 function closeSettings() {
@@ -2031,6 +2090,7 @@ loadAll().then(() => {
   initLayoutResizers();
   initPortDetail({ els, state, api });
   startFailDialog = initPortStartFailDialog({ els, state, api, onResolved: refreshRuntimeStatus });
+  tlsSettings = initTlsSettings({ els, api, onApplied: refreshRuntimeStatus });
   newServiceDialog = initNewServiceDialog({
     els,
     state,

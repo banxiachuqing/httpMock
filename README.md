@@ -12,8 +12,9 @@
 - 🌐 **WebUI** —— 浏览器中配置接口、点击启动、看请求日志（浏览器模式同样可用）
 - 🎨 **双主题** —— 暗色 / 亮色（浅色玻璃），设置面板三态切换：跟随系统 / 亮色 / 暗色，即时生效
 - 📡 **多端口** —— 一个配置可触发多个端口同时监听，端口隔离（单个失败不影响其他）
-- 🧩 **多协议端口** —— HTTP / WS(SOAP) / TCP / UDP / Syslog / SFTP 六种类型；WS 端口支持导入 WSDL 生成操作骨架并把地址重写到 mock 自身，TCP/UDP/Syslog 为纯抓包端口
+- 🧩 **多协议端口** —— HTTP / WS(SOAP) / TCP / UDP / Syslog / SFTP 六种类型；WS 端口支持导入 WSDL 生成操作骨架并把地址重写到 mock 自身，TCP/UDP/Syslog 为纯抓包端口；HTTP / WS 端口可启用 HTTPS（自签证书，支持替换为自己的证书）
 - 🌐 **局域网访问** —— 设置面板一键开关（默认关，持久化），开启后同一网络中的其他设备可直接访问本机全部 mock 端口，保存即生效；管理界面仍仅限本机，并自动列出本机局域网地址
+- 🔒 **HTTPS mock** —— HTTP 接口与 WebService 端口新建时可勾选「启用 HTTPS」，接口配置与日志与明文完全一致；证书默认自动生成（覆盖 localhost / 127.0.0.1 / ::1 / 本机局域网 IP），可在设置面板查看、下载、替换、恢复；用于模拟内网 HTTPS 调用
 - 🔍 **精确路由** —— `(method, path)` 完全匹配，path 支持 `*`（单段）与 `**`（跨段）通配，支持任意 HTTP 状态码
 - 🧬 **动态响应** —— 响应 JSON 内嵌 `{{$uuid}}`、`{{$int:1:100}}`、`{{$lorem.paragraph}}` 等生成器表达式，首次请求实时求值（faker 驱动）
 - 📝 **JSON 编辑器** —— CodeMirror 6 语法高亮 + 实时校验 + 一键格式化，跟随主题切换
@@ -91,6 +92,29 @@ sftp -P 2222 mock@127.0.0.1
 4. macOS / Windows 开启了系统防火墙时，首次开放可能弹出「是否允许接入连接」的系统提示，选择允许即可；选拒绝的话端口在界面上仍显示运行中，但其他设备连不上，需到系统设置里放行（Windows 未实测，待核实）。
 
 命令行下也可用 `MOCK_HOST=0.0.0.0` 启动，但那会连管理界面一起对局域网开放。
+
+### HTTPS 端口
+
+模拟内网的 HTTPS 调用：
+
+1. 新建端口，类型选 **HTTP 接口** 或 **WebService (SOAP)**，勾选 **启用 HTTPS（TLS）**（端口预填 8443 起）。创建后不可更改；接口 / 服务的配置方式与明文端口完全相同。
+2. 启动后用 `https://` 访问。证书是自签的，调用方按下面任一方式处理：
+   - 跳过证书校验：`curl -k https://127.0.0.1:8443/path`、Java 客户端信任所有证书、Python `requests` 的 `verify=False`。
+   - 导入证书后开着校验：设置 → **HTTPS 证书** → **下载证书**，然后
+     `keytool -importcert -alias mock-tools -file mock-tools-cert.pem -keystore truststore.p12 -storetype PKCS12`，
+     启动参数加 `-Djavax.net.ssl.trustStore=truststore.p12 -Djavax.net.ssl.trustStorePassword=<口令>`。
+   - 证书覆盖 `localhost`、`127.0.0.1`、`::1` 和生成证书时的本机局域网 IP。换了网络、需要新的 IP 时，在设置里点「重新生成」。
+3. WebService 端口启用 HTTPS 后，「复制地址」「?wsdl」给出的都是 `https://` 地址。
+4. 要用自己的证书（上级的测试证书、模拟过期证书、带指定域名）：设置 → **HTTPS 证书** → **替换证书…**，填入 PEM 证书（可含证书链，叶子在前）与 PEM 明文私钥。带口令的私钥请先去掉口令；`.pfx` / `.p12` 先转成 PEM：
+
+   ```bash
+   openssl pkcs12 -in server.pfx -clcerts -nokeys -out server-cert.pem
+   openssl pkcs12 -in server.pfx -nocerts -nodes -out server-key.pem
+   # .jks 先转成 .p12
+   keytool -importkeystore -srckeystore server.jks -destkeystore server.p12 -srcstoretype JKS -deststoretype PKCS12
+   ```
+
+证书文件在 `<存储路径>/tls/`，更换存储目录时会一并迁移。替换、恢复、重新生成在引擎运行中时会重新监听全部 mock 端口。不支持客户端证书（双向认证）。
 
 ## 🤖 MCP（AI 助手接入）
 
@@ -187,6 +211,8 @@ httpWork/
 │   ├── mcp-tools.js         # MCP 工具集（21 个，与 REST 路由 1:1 映射）
 │   ├── api-ports.js         # /api/ports 端口一等实体 CRUD
 │   ├── api-sftp.js          # /api/sftp 文件管理 REST（SFTP 端口）
+│   ├── tls-cert.js          # HTTPS 证书：自签生成 / 自定义校验 / 加载落盘
+│   ├── api-tls.js           # /api/tls 证书查看、替换、恢复、重新生成
 │   ├── api-services.js      # /api/services + /api/wsdl（WS 服务与 WSDL 导入）
 │   ├── api-preview.js       # 生成器目录 / 采样 / 预览路由
 │   ├── config-store.js      # data.json 读写 + 原子写 + 唯一性

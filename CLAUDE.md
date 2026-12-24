@@ -28,7 +28,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **`mock-tools`（曾用名 mock-server-webui / Mock//Server，2026-08 正式更名）** — 本地 HTTP mock 服务，配 WebUI。零构建、原生 ESM + import map，单文件 Bun 可执行可打包。详细设计见 `docs/superpowers/specs/2026-06-08-mock-server-webui-design.md`。
 
-**栈**：Node ≥18 · 纯 JavaScript（无 TS）· Express 4 · 原生 `node:http`（mock 引擎）· CodeMirror 6（ESM via importmap）· SSE · vitest + supertest（单元/集成）· ego-browser（浏览器功能验证）· Bun（打包）。
+**栈**：Node ≥20 · 纯 JavaScript（无 TS）· Express 4 · 原生 `node:http`（mock 引擎）· CodeMirror 6（ESM via importmap）· SSE · vitest + supertest（单元/集成）· ego-browser（浏览器功能验证）· Bun（打包）。
 
 ---
 
@@ -65,6 +65,8 @@ pnpm sidecar:prepare        # 只重建 src-tauri/binaries/ 下的 sidecar
 请求体大小上限（`settings.maxBodyBytes`，默认 4 MiB）由 Settings 面板运行时配置，mock-engine 每次请求实时读取；不再用环境变量。
 
 局域网访问（`settings.allowLan`，可选布尔、缺省关闭）由 Settings 面板开关配置：开启且启动地址为回环（`127.0.0.1` / `localhost` / `::1`）时 mock 端口绑定 `0.0.0.0`，管理界面监听地址不变；`PATCH /api/config` 仅在开关值变化时经 `syncMockEngine` 重监听，保存即生效。面板开启后经 `GET /api/lan-addresses` 展示本机局域网地址。
+
+HTTPS 证书（`<storage>/tls/`）由设置面板「HTTPS 证书」区块管理：`auto-*` 是自动生成的自签证书（首次需要时生成），`custom-*` 是用户替换的证书（存在即优先）。`GET /api/tls` 查看当前信息，`PUT /api/tls/cert` 替换，`DELETE /api/tls/cert` 恢复自动生成，`POST /api/tls/regenerate` 重新生成；后三者落盘后经 `syncMockEngine` 重绑。私钥不进 `data.json`、不出现在任何响应与日志里。
 
 ## 版本号一致性（发版约定）
 
@@ -122,6 +124,7 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 | `src/syslog.js` | Syslog 解析器（RFC 3164 / 5424） | 纯函数 `parseSyslog(buf)`；PRI 后 `/^1 /` 判 5424 否则 3164；解析失败兜底 raw；全程 try/catch 不抛错；导出 SEVERITY_NAMES / FACILITY_NAMES（RFC 5424 §6.2.1 表） |
 | `src/sftp.js` | SFTP 服务端：SSH 握手、固定账号密码认证、sftp subsystem、文件操作分派、会话跟踪、关键操作日志 | 仅接受 password 认证；RSA 2048 主机密钥持久化在 `<storage>/sftp/host_key`，支持 `ssh-rsa` / `rsa-sha2-256` / `rsa-sha2-512`，旧 ed25519 密钥启动时自动迁移；每端口最多 50 个并发会话 |
 | `src/sftp-fs.js` | SFTP 虚拟文件系统：路径归一化/路径监狱、列表、读写、目录操作 | 纯 Node fs，无协议依赖；SFTP 与 REST 共用；单文件上限 64 MiB |
+| `src/tls-cert.js` | HTTPS 证书：自签生成（`selfsigned`）、自定义校验、加载与落盘 | 自签证书的算法 / 有效期 / 扩展必须显式传（库默认 sha1、365 天）；配对判定比较公钥，不用 `X509Certificate.verify`；入库前去 BOM、规整换行；Node 的 `keyUsage` 属性返回的是扩展密钥用途 OID |
 | `src/log-buffer.js` | 500 条环形 + `subscribe(fn)` fan-out | `push()` 同步通知所有订阅者 |
 | `src/sse.js` | SSE helper + 客户端集合 | `sseMiddleware()` 返回 `{clients, handler}`；不调用 `next()` |
 | `src/errors.js` | `AppError(status, code, message)` + 信封 | 所有 API 错误统一经 `toErrorResponse`/`statusFor` |
@@ -133,8 +136,9 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 | `src/soap-router.js` | SOAP 版本识别/操作名提取/operation 匹配/Fault 生成 | 纯函数；匹配优先级：action 精确 > action 末段 > Body localName |
 | `src/api-services.js` | `/api/services` + `/api/wsdl` 路由 | `toPublicService` 剥 wsdl 原文换 `hasWsdl`；operations 路由返回整个 service |
 | `src/api-sftp.js` | `/api/sftp/:port/*` 文件管理 REST | 直接操作磁盘，不依赖引擎运行状态；路径校验复用 `sftp-fs.js` |
+| `src/api-tls.js` | `/api/tls` 证书查看 / 替换 / 恢复 / 重新生成 | 私钥永不出响应；变更后 `syncMockEngine` |
 
-**MCP**：`src/mcp-tools.js` 定义全部工具（与 REST 路由 1:1 映射）。共 21 个工具：新增 `list_sftp_files` / `get_sftp_file` / `put_sftp_file` / `delete_sftp_file`；`create_port`/`update_port` 支持 `sftp` 凭据。
+**MCP**：`src/mcp-tools.js` 定义全部工具（与 REST 路由 1:1 映射）。共 21 个工具：新增 `list_sftp_files` / `get_sftp_file` / `put_sftp_file` / `delete_sftp_file`；`create_port`/`update_port` 支持 `sftp` 凭据。`create_port` 支持 `tls`（仅 http / ws 类型）。
 
 ### 前端（零构建）
 
@@ -156,8 +160,8 @@ MOCK_READY {"host","port"}，壳解析后 WebView 导航到该地址；关窗隐
 
 ```
 test/
-├── unit/           # vitest — 单模块 (config-store, log-buffer, errors, paths, sse, mock-engine, mock-engine-lan, network, capture, sftp-fs, sftp, ssh2-smoke, mock-engine-sftp)
-├── integration/    # vitest + supertest — API 路由 (api.test, api-config, api-endpoints, api-logs, api-runtime, api-sftp, api-lan-addresses)
+├── unit/           # vitest — 单模块 (config-store, log-buffer, errors, paths, sse, mock-engine, mock-engine-lan, network, capture, sftp-fs, sftp, ssh2-smoke, mock-engine-sftp, tls-cert, mock-engine-tls, ws-service-address)
+├── integration/    # vitest + supertest — API 路由 (api.test, api-config, api-endpoints, api-logs, api-runtime, api-sftp, api-lan-addresses, api-tls)
 └── helpers/
     ├── temp-dir.js     # tempDir(prefix) → {path, cleanup}
     └── test-server.js  # buildApp({storagePath, configStore, logBuffer, mockEngine}) → {app, request}
@@ -177,12 +181,13 @@ test/
 6. **端口一等实体**：`data.json` v2 含 `ports: [{port, enabled}]`（v3 起加 `type`；另有可选 `name` 展示名——创建/补建时留空则按类型自动生成 `API-N`/`WS-N`/`TCP-N`/`UDP-N`/`SYSLOG-N`/`SFTP-N`，规则见 `src/port-name.js`，名称非唯一、非标识符）；v1 数据加载时自动迁移。禁用端口不随启动绑定；空端口绑定后全返回 404。
 7. **端点自动补建端口**：`POST/PUT /api/endpoints` 引用未知端口时自动创建 `{port, enabled: true}`，保证不存在"有接口但端口实体缺失"的状态。
 8. **桌面壳只碰进程生命周期**：src-tauri/ 不得引入 mock 业务逻辑；sidecar 协议行（MOCK_READY/MOCK_ERROR）改动必须同步更新 src-tauri/src/sidecar.rs 的 parse_handshake_line。
-9. **端口分类型**：`type: 'http'|'ws'|'tcp'|'udp'|'syslog'|'sftp'` 创建后不可改；资源类型必须与端口类型匹配（`PORT_TYPE_MISMATCH`——`assertHttpPort` 对一切非 http 类型拒挂端点）。tcp/udp/syslog 为纯抓包端口：无 endpoints/services 实体，同端口号跨类型也不并存（端口号全局唯一）。syslog 复用 UDP 捕获路径，注入 `protocol:'syslog'` + `parse:parseSyslog` 给 entry 挂 `syslog` 字段；record 仍记 `'udp'`，stop/隔离/状态零改动。sftp 端口有 `sftp: { username, password, rootDir }`，固定账号密码认证，虚拟目录位于 `<storage>/sftp/<rootDir>`。
+9. **端口分类型**：`type: 'http'|'ws'|'tcp'|'udp'|'syslog'|'sftp'` 创建后不可改；资源类型必须与端口类型匹配（`PORT_TYPE_MISMATCH`——`assertHttpPort` 对一切非 http 类型拒挂端点）。tcp/udp/syslog 为纯抓包端口：无 endpoints/services 实体，同端口号跨类型也不并存（端口号全局唯一）。syslog 复用 UDP 捕获路径，注入 `protocol:'syslog'` + `parse:parseSyslog` 给 entry 挂 `syslog` 字段；record 仍记 `'udp'`，stop/隔离/状态零改动。sftp 端口有 `sftp: { username, password, rootDir }`，固定账号密码认证，虚拟目录位于 `<storage>/sftp/<rootDir>`。http / ws 端口可带可选 `tls: true` 启用 HTTPS（仅启用时写入，创建后不可改；引擎只认 `=== true`）。
 10. **WS 路由优先级**：`?wsdl` > SOAPAction 精确 > action 末段 > Body localName > Fault；匹配大小写敏感。
 11. **WSDL 分发必须重写地址**：`?wsdl` 返回时 `soap:address location` 重写为 mock 自身地址（含骨架生成场景）。
 12. **`GET /api/config` 不含 `services[].wsdl` 原文**（只有 `hasWsdl`）；存储层完整保留。
 13. **HTTP path 通配**：`*` 独占一段匹配单段、`**` 独占一段跨段（含零段）；路由优先级 = 精确 > 具体度（逐段从左到右：字面 > `*` > `**`，全同则段数多者胜）> 配置顺序；`{{$path:N}}` 按通配段从左到右编号回显，仅 http 端口有效；非法 pattern（段内部分通配如 `fo*`）入库即 400。
 14. **局域网访问开关**：`settings.allowLan === true` 且启动地址为回环时 mock 端口绑定 `0.0.0.0`，否则绑定启动地址；管理界面（控制平面）监听地址永不受开关影响。开关值变化的 `PATCH /api/config` 必须联动 `syncMockEngine`，值未变时不得重绑（重绑会掐断 SFTP/TCP 连接）；显式 `MOCK_HOST` 等非回环启动地址不受开关影响。
+15. **HTTPS 端口**：`ports[].tls === true` 的 http / ws 端口由 `https.createServer` 提供服务，接口路由与日志与明文一致；全局一张证书存于 `<storage>/tls/`（`custom-*` 优先于 `auto-*`），私钥不进 `data.json`、不出现在任何响应与日志；`?wsdl` 与界面「复制地址」对这类端口输出 `https://`；证书经 `/api/tls` 替换 / 恢复 / 重新生成后走 `syncMockEngine` 重绑；交给 `https.createServer` 的 `cert` 一律是拼接字符串，不传数组。
 
 ---
 

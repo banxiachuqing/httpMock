@@ -979,6 +979,14 @@ body.resizing {
 }
 .field-hint .mono { color: var(--text-secondary); }
 .settings-hint { color: var(--text-dim); font-size: 11px; margin-left: 8px; font-family: var(--mono, ui-monospace, SFMono-Regular, monospace); }
+/* 设置面板「HTTPS 证书」区块 */
+.settings-tls-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+#settingsTls .field-hint { overflow-wrap: anywhere; }
+.settings-tls-actions .btn:disabled,
+#tlsReplaceModal .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+/* 替换证书对话框：多行 PEM 文本域与文件按钮行 */
+.tls-replace-field .input { height: auto; min-height: 140px; padding: var(--s-2) var(--s-3); resize: vertical; line-height: 1.5; }
+.tls-replace-file-actions { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-1); }
 
 /* ============================================================
    Editor body — JSON editor
@@ -1837,7 +1845,8 @@ dialog.log-detail::backdrop {
 
 .port-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  /* 放大最小列宽（原 280px）+ 卡片头部 8px 间距，保证 HTTP/WS + HTTPS 徽标不挤压操作按钮 */
+  grid-template-columns: repeat(auto-fill, minmax(334px, 1fr));
   gap: var(--s-4);
 }
 
@@ -1902,7 +1911,7 @@ dialog.log-detail::backdrop {
 .port-card-head {
   display: flex;
   align-items: center;
-  gap: var(--s-3);
+  gap: var(--s-2);
 }
 
 /* 卡片开关：勾选框是绝对定位伪元素，label 内容为空导致高度为 0（自动化判为不可见），
@@ -2169,6 +2178,7 @@ body[data-view='ws-port'] {
 .port-type-badge[data-type='udp'] { color: #b48ce8; }
 .port-type-badge[data-type='syslog'] { color: #f08cb4; }
 .port-type-badge[data-type='sftp'] { color: #3fbfa8; }
+.port-tls-badge { color: var(--green, #4ade80); }
 
 /* 通配端点徽标（spec 2026-08-27 §5）：path 含 * 的端点在列表里标识 */
 .wildcard-badge {
