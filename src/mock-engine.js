@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { resolve } from './expression-resolver.js';
@@ -14,6 +15,7 @@ import { buildSkeletonWsdl, rewriteAddress } from './wsdl.js';
 import { createTcpCaptureServer, createUdpCaptureSocket } from './capture.js';
 import { createSftpServer } from './sftp.js';
 import { parseSyslog } from './syslog.js';
+import { loadTlsMaterial, TLS_DIR_NAME } from './tls-cert.js';
 import {
   isPattern,
   splitPath,
@@ -211,6 +213,22 @@ export class MockEngine {  /**
       }
     }
 
+    // 只有本轮存在 HTTPS 端口（tls === true）时才加载证书，纯明文配置零开销；
+    // 加载失败不在这里抛：证书问题只影响 HTTPS 端口，明文端口照常启动
+    const enabledTls = Array.isArray(ports)
+      && [...byPort.keys()].some((p) => ports.find((x) => x.port === p)?.tls === true);
+    let tlsMaterial = null;
+    let tlsError = null;
+    if (enabledTls) {
+      try {
+        tlsMaterial = await loadTlsMaterial({
+          tlsDir: path.join(this.configStore.storagePath, TLS_DIR_NAME), logBuffer: this.logBuffer,
+        });
+      } catch (e) {
+        tlsError = e;
+      }
+    }
+
     await this._doStop();
     // statuses 重建：清除已删除/停用端口的陈旧状态，只保留本次绑定集合
     this.statuses = new Map();
@@ -256,10 +274,32 @@ export class MockEngine {  /**
           record = { kind: 'sftp', ...rec };
           await listenOrFail(record.server, port, this.bindHost);
         } else {
+          // 引擎只把 tls === true 当作 HTTPS；其余任何值（含字符串 'true'）一律按明文处理
+          const useTls = portEntity?.tls === true;
+          if (useTls && !tlsMaterial) {
+            throw Object.assign(new Error(`https cert unavailable: ${tlsError?.message || 'unknown'}`), { code: 'INVALID_CERT' });
+          }
           const handler = type === 'ws'
-            ? createWsHandler({ port, services: services.filter((s) => s.port === port), logBuffer: this.logBuffer, getMax })
+            ? createWsHandler({ port, services: services.filter((s) => s.port === port), logBuffer: this.logBuffer, getMax, scheme: useTls ? 'https' : 'http' })
             : createHttpHandler({ port, router: buildRouter(eps), logBuffer: this.logBuffer, getMax });
-          const server = http.createServer(handler);
+          let server;
+          try {
+            // cert 一律传拼接字符串：数组写法在 Node 26 报 key values mismatch
+            server = useTls ? https.createServer({ key: tlsMaterial.key, cert: tlsMaterial.cert }, handler) : http.createServer(handler);
+          } catch (e) {
+            throw Object.assign(new Error(`https cert invalid: ${e.message}`), { code: 'INVALID_CERT' });
+          }
+          if (useTls) {
+            // 握手失败（明文请求打到 HTTPS 端口、客户端拒绝证书等）不会进入 handler，不记日志就成了盲区。
+            // 实测 Node 触发 tlsClientError；Bun 不触发任何事件，这行在 Bun 下没有效果。
+            // 端口号必须写进正文：前端系统日志行的端口列固定显示「—」。
+            server.on('tlsClientError', (err, tlsSocket) => {
+              const remote = tlsSocket?.remoteAddress ? ` from ${tlsSocket.remoteAddress}` : '';
+              const detail = String(err?.code || err?.message || 'unknown').slice(0, 200);
+              this.logBuffer?.push({ id: crypto.randomUUID(), timestamp: Date.now(), level: 'warn', source: 'engine',
+                message: `port ${port} tls handshake failed: ${detail}${remote}` });
+            });
+          }
           record = { kind: 'http', server };
           await listenOrFail(server, port, this.bindHost);
         }
@@ -453,7 +493,8 @@ function createHttpHandler({ port, router, logBuffer, getMax }) {
 }
 
 // WS 端口请求处理（spec §4）：?wsdl 分发 + SOAP POST 路由；错误不抛，全部转 Fault/404
-function createWsHandler({ port, services, logBuffer, getMax }) {
+// scheme：端口启用 HTTPS 时为 'https'，用于回写 WSDL 里的服务地址
+function createWsHandler({ port, services, logBuffer, getMax, scheme = 'http' }) {
   const byPath = new Map();
   for (const s of services) {
     if (s.enabled !== false) byPath.set(s.path, s);
@@ -494,7 +535,7 @@ function createWsHandler({ port, services, logBuffer, getMax }) {
         matched = true;
         operationName = '?wsdl';
         const host = String(req.headers.host || `127.0.0.1:${port}`).replace(/["'<>&\s]/g, '');
-        const address = `http://${host}${service.path}`;
+        const address = `${scheme}://${host}${service.path}`;
         const xml = service.wsdl
           ? rewriteAddress(service.wsdl, address)
           : buildSkeletonWsdl(service, address);
