@@ -281,7 +281,7 @@ export function initServiceDetail({
 
   els.copyServiceAddrBtn.addEventListener("click", () => {
     const s = currentService(state);
-    if (s) navigator.clipboard.writeText(serviceAddress(s));
+    if (s) navigator.clipboard.writeText(serviceAddress(s, state.ports));
   });
 
   els.deleteServiceBtn.addEventListener("click", async () => {

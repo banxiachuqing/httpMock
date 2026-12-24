@@ -111,6 +111,7 @@ export async function startServer({ storagePath, uiPort, openBrowser = true, hos
     for (const { name, address } of lanIps) {
       console.log(`[mock-server]     http://${address}:<mock port>  (${name})`);
     }
+    console.log('[mock-server]   (ports with HTTPS enabled use https://<address>:<mock port>)');
   }
 
   if (openBrowser) {
