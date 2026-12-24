@@ -112,8 +112,9 @@ jobs:
             triple: aarch64-apple-darwin
             bundles: dmg
             asset_name: mac-arm64
-          # macos-13 (Intel) runner 排队过长，x64 腿在 arm64 runner 上交叉编译
-          - os: macos-15
+          # macos-15 Arm64 runner 池偶发长时间分配失败（15 分钟拿不到 hosted runner 被取消）；
+          # x64 腿改用 Intel 原生镜像 macos-15-intel 直接构建
+          - os: macos-15-intel
             sidecar_artifact: mockserver-mac-x64
             triple: x86_64-apple-darwin
             bundles: dmg
