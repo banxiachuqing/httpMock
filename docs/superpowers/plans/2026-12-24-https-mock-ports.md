@@ -16,7 +16,7 @@
 - 引擎只把 `portEntity.tls === true` 当作 HTTPS；其余任何值一律按明文处理，且不加载证书。
 - 证书文件在 `<storage>/tls/`：`auto-cert.pem`、`auto-key.pem`、`custom-cert.pem`、`custom-key.pem`；目录 `0700`、私钥 `0600`；先写临时文件再重命名。私钥不进 `data.json`，不出现在任何响应与日志里。
 - 交给 `https.createServer` 的 `cert` 一律是拼接成一段的字符串，**不得传数组**（Node 26 报 `key values mismatch`）。
-- 自动证书固定配置：RSA 2048、SHA-256、有效期 10 年、主体 `CN=mock-tools` + `O=mock-tools`；`basicConstraints CA:TRUE`（critical）、`keyUsage = digitalSignature, keyEncipherment, keyCertSign, cRLSign`（critical）、`extendedKeyUsage = serverAuth`、`subjectAltName = DNS:localhost, IP:127.0.0.1, IP:::1, 本机非回环 IPv4`。`selfsigned` 的算法、有效期、全部扩展必须显式传（库默认是 sha1、365 天；传了 `extensions` 后默认扩展整体被替换）。
+- 自动证书固定配置：RSA 2048、SHA-256、生效起点回退 1 天、有效期至生成时刻起 10 年、主体 `CN=mock-tools` + `O=mock-tools`；`basicConstraints CA:TRUE`（critical）、`keyUsage = digitalSignature, keyEncipherment, keyCertSign, cRLSign`（critical）、`extendedKeyUsage = serverAuth`、`subjectAltName = DNS:localhost, IP:127.0.0.1, IP:::1, 本机非回环 IPv4`。`selfsigned` 的算法、有效期、全部扩展必须显式传（库默认是 sha1、365 天；传了 `extensions` 后默认扩展整体被替换）。
 - 证书与私钥是否配对：比较「证书里的公钥」与「私钥导出的公钥」（SPKI DER）。**不得用 `X509Certificate.verify(公钥)`**——它校验的是证书签名，对 CA 签发的叶子证书恒为 `false`。
 - 自定义证书文本入库前：去掉 BOM（Bun 下带 BOM 会把第二张证书当成第一张）、`\r\n` 规整为 `\n`、去首尾空白；落盘与服务都用规整后的文本。
 - 错误统一用 `AppError(status, code, message)`，后端消息沿用现有英文风格：`400 INVALID_VALUE`、`400 FIELD_IMMUTABLE`、`400 / 500 INVALID_CERT`、`400 / 500 INVALID_KEY`、`400 / 500 KEY_CERT_MISMATCH`、`400 TLS_CUSTOM_ACTIVE`、`409 DATA_EXISTS`；引擎端口失败原因码 `INVALID_CERT`。
@@ -62,7 +62,7 @@
 - 测试：新建 `test/unit/tls-cert.test.js`
 
 **接口（后续任务依赖）：**
-- 常量：`TLS_DIR_NAME = 'tls'`、`AUTO_CERT_FILES = { cert: 'auto-cert.pem', key: 'auto-key.pem' }`、`CUSTOM_CERT_FILES = { cert: 'custom-cert.pem', key: 'custom-key.pem' }`、`AUTO_CERT_VALID_YEARS = 10`。
+- 常量：`TLS_DIR_NAME = 'tls'`、`AUTO_CERT_FILES = { cert: 'auto-cert.pem', key: 'auto-key.pem' }`、`CUSTOM_CERT_FILES = { cert: 'custom-cert.pem', key: 'custom-key.pem' }`、`AUTO_CERT_VALID_YEARS = 10`、`AUTO_CERT_BACKDATE_MS = 24 * 3600 * 1000`（自动证书的生效起点回退一天，容忍局域网设备的时钟偏慢）。
 - `autoAltNames(localIPv4s: string[])`：返回 `selfsigned` 的 `altNames` 数组，顺序为 DNS `localhost`、IP `127.0.0.1`、IP `::1`、传入的 IPv4。
 - `generateAutoCert(localIPv4s: string[]): Promise<{ cert: string, key: string }>`。
 - `validateCustomCert({ cert, key }): { cert: string, key: string }`：返回规整后的文本；不合法抛 `AppError(400, 'INVALID_CERT' | 'INVALID_KEY' | 'KEY_CERT_MISMATCH', message)`。
@@ -149,6 +149,9 @@ describe('generateAutoCert', () => {
     const days = (parseCertTime(x.validTo) - Date.now()) / 86400000;
     expect(days).toBeGreaterThan(3650);
     expect(days).toBeLessThan(3660);
+    const sinceStart = Date.now() - parseCertTime(x.validFrom); // 生效起点回退一天，容忍局域网设备的时钟偏慢
+    expect(sinceStart).toBeGreaterThanOrEqual(24 * 3600 * 1000);
+    expect(sinceStart).toBeLessThan(25 * 3600 * 1000);
     expect(key.startsWith('-----BEGIN PRIVATE KEY-----')).toBe(true);
   });
 
@@ -172,18 +175,19 @@ describe('validateCustomCert', () => {
     expect(validateCustomCert({ cert: dirty(fx.self.cert), key: dirty(fx.self.private) })).toEqual({ cert: fx.self.cert.trim(), key: fx.self.private.trim() });
   });
 
+  // 表格行在收集阶段求值，早于 beforeAll 生成夹具，所以「输入」写成函数、用例执行时再取
   it.each([
-    ['证书不是 PEM', { cert: 'hello', key: fx.self.private }, 'INVALID_CERT'],
-    ['证书缺失', { key: fx.self.private }, 'INVALID_CERT'],
-    ['私钥不是 PEM', { cert: fx.self.cert, key: 'hello' }, 'INVALID_KEY'],
-    ['私钥缺失', { cert: fx.self.cert }, 'INVALID_KEY'],
-    ['私钥带口令', { cert: fx.self.cert, key: fx.encryptedKey }, 'INVALID_KEY'],
-    ['公钥当私钥', { cert: fx.self.cert, key: fx.ca.public }, 'INVALID_KEY'],
-    ['证书与私钥不配', { cert: fx.self.cert, key: fx.otherKey }, 'KEY_CERT_MISMATCH'],
-    ['证书链顺序写反（根在前）', { cert: `${fx.ca.cert}\n${fx.leaf.cert}`, key: fx.leaf.private }, 'KEY_CERT_MISMATCH'],
-    ['叶子证书配 CA 的私钥', { cert: fx.leaf.cert, key: fx.ca.private }, 'KEY_CERT_MISMATCH'],
-  ])('%s → 400 %s', (_label, input, code) => {
-    expect(() => validateCustomCert(input)).toThrow(expect.objectContaining({ status: 400, code }));
+    ['证书不是 PEM', () => ({ cert: 'hello', key: fx.self.private }), 'INVALID_CERT'],
+    ['证书缺失', () => ({ key: fx.self.private }), 'INVALID_CERT'],
+    ['私钥不是 PEM', () => ({ cert: fx.self.cert, key: 'hello' }), 'INVALID_KEY'],
+    ['私钥缺失', () => ({ cert: fx.self.cert }), 'INVALID_KEY'],
+    ['私钥带口令', () => ({ cert: fx.self.cert, key: fx.encryptedKey }), 'INVALID_KEY'],
+    ['公钥当私钥', () => ({ cert: fx.self.cert, key: fx.ca.public }), 'INVALID_KEY'],
+    ['证书与私钥不配', () => ({ cert: fx.self.cert, key: fx.otherKey }), 'KEY_CERT_MISMATCH'],
+    ['证书链顺序写反（根在前）', () => ({ cert: `${fx.ca.cert}\n${fx.leaf.cert}`, key: fx.leaf.private }), 'KEY_CERT_MISMATCH'],
+    ['叶子证书配 CA 的私钥', () => ({ cert: fx.leaf.cert, key: fx.ca.private }), 'KEY_CERT_MISMATCH'],
+  ])('%s → 400 %s', (_label, makeInput, code) => {
+    expect(() => validateCustomCert(makeInput())).toThrow(expect.objectContaining({ status: 400, code }));
   });
 
   it('带口令的私钥给出指向口令的文案', () => {
@@ -289,6 +293,8 @@ const pems = await selfsigned.generate(
   [{ name: 'commonName', value: 'mock-tools' }, { name: 'organizationName', value: 'mock-tools' }],
   {
     keyType: 'rsa', keySize: 2048, algorithm: 'sha256',
+    // 生效起点回退一天：局域网设备的时钟比本机慢时，刚生成的证书在它看来「尚未生效」
+    notBeforeDate: new Date(Date.now() - AUTO_CERT_BACKDATE_MS),
     notAfterDate: new Date(Date.now() + AUTO_CERT_VALID_YEARS * 365.25 * 86400000),
     extensions: [
       { name: 'basicConstraints', cA: true, critical: true },
@@ -362,7 +368,7 @@ export async function loadTlsMaterial({ tlsDir, logBuffer }) {
   if (customCert !== null || customKey !== null) {
     // 自定义证书不可用不回退：宁可 HTTPS 端口启动失败并给出原因，也不静默换证书
     try {
-      if (customCert === null || customKey === null) throw new AppError(500, 'INVALID_CERT', '自定义证书文件不完整，需要同时有 custom-cert.pem 与 custom-key.pem');
+      if (customCert === null || customKey === null) throw new AppError(500, 'INVALID_CERT', 'custom certificate files are incomplete: both custom-cert.pem and custom-key.pem are required');
       return { ...validateCustomCert({ cert: customCert, key: customKey }), source: 'custom' };
     } catch (e) {
       push('warn', `自定义证书不可用: ${e.message}`);
@@ -880,14 +886,15 @@ describe('PUT /api/tls/cert', () => {
     expect(r.body).toMatchObject({ source: 'custom', expired: true });
   });
 
+  // 表格行在收集阶段求值，早于 beforeAll 生成夹具，所以「请求体」写成函数、用例执行时再取
   it.each([
-    ['证书不是 PEM', { cert: 'hello', key: chain.key }, 'INVALID_CERT'],
-    ['缺少证书', { key: chain.key }, 'INVALID_CERT'],
-    ['私钥带口令', { cert: chain.cert, key: encryptedKey }, 'INVALID_KEY'],
-    ['证书与私钥不配', { cert: chain.cert, key: pair.key }, 'KEY_CERT_MISMATCH'],
-  ])('%s → 400 %s，原证书不受影响', async (_label, body, code) => {
+    ['证书不是 PEM', () => ({ cert: 'hello', key: chain.key }), 'INVALID_CERT'],
+    ['缺少证书', () => ({ key: chain.key }), 'INVALID_CERT'],
+    ['私钥带口令', () => ({ cert: chain.cert, key: encryptedKey }), 'INVALID_KEY'],
+    ['证书与私钥不配', () => ({ cert: chain.cert, key: pair.key }), 'KEY_CERT_MISMATCH'],
+  ])('%s → 400 %s，原证书不受影响', async (_label, makeBody, code) => {
     const before = (await ctx.request.get('/api/tls')).body.fingerprint256;
-    const r = await ctx.request.put('/api/tls/cert').send(body);
+    const r = await ctx.request.put('/api/tls/cert').send(makeBody());
     expect(r.status).toBe(400);
     expect(r.body.code).toBe(code);
     expect((await ctx.request.get('/api/tls')).body).toMatchObject({ source: 'auto', fingerprint256: before });

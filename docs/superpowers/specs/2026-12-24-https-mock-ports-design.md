@@ -112,7 +112,7 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
 
 - 生效规则：`custom-*` 存在则用它，否则用 `auto-*`，`auto-*` 不存在则生成。
 - 自动证书的配置（实测兼容面最广，见上表）：
-  - 密钥 RSA 2048，签名 SHA-256，有效期 10 年，主体 `CN=mock-tools, O=mock-tools`。
+  - 密钥 RSA 2048，签名 SHA-256，有效期 10 年（生效起点比生成时刻早 1 天，容忍局域网设备的时钟偏慢），主体 `CN=mock-tools, O=mock-tools`。
   - `basicConstraints CA:TRUE`（critical）。
   - `keyUsage = digitalSignature, keyEncipherment, keyCertSign, cRLSign`（critical）。
   - `extendedKeyUsage = serverAuth`。
