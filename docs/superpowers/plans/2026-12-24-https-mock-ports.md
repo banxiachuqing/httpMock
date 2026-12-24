@@ -1360,7 +1360,8 @@ describe('serviceAddress', () => {
 /** 服务的访问地址（注意：UI 端口 ≠ mock 端口，必须用 service.port）。端口启用了 HTTPS 时协议用 https */
 export function serviceAddress(s, ports = []) {
   const tls = ports.find((p) => p.port === s.port)?.tls === true;
-  return `${tls ? 'https' : location.protocol}//${location.hostname}:${s.port}${s.path}`;
+  // 注意 'https:' 要带冒号（location.protocol 自带冒号，拼出的协议后面跟 //）
+  return `${tls ? 'https:' : location.protocol}//${location.hostname}:${s.port}${s.path}`;
 }
 ```
 
