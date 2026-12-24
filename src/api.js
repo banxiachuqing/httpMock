@@ -11,6 +11,7 @@ import { nextPortName } from './port-name.js';
 import { findOccupier, forceFreePort } from './port-occupier.js';
 import { registerPreviewRoutes } from './api-preview.js';
 import { registerPortRoutes } from './api-ports.js';
+import { registerTlsRoutes } from './api-tls.js';
 import { registerSftpRoutes } from './api-sftp.js';
 import { registerServiceRoutes, toPublicService } from './api-services.js';
 import { registerMcpHttpRoutes } from './mcp-http.js';
@@ -47,6 +48,30 @@ function applyConfigSettings(cfg, settings) {
   if (settings.mcpEnabled !== undefined) cfg.settings.mcpEnabled = settings.mcpEnabled === true;
   if (settings.allowLan !== undefined) cfg.settings.allowLan = settings.allowLan === true;
   return cfg;
+}
+
+/** 迁移前置检查（不写任何文件）：返回源 tls/ 的文件名列表；源目录不存在 → []；目标已有同名文件 → 409 DATA_EXISTS */
+async function planTlsMigration(oldDir, newDir) {
+  let names;
+  try { names = await fs.readdir(`${oldDir}/tls`); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  for (const name of names) {
+    try { await fs.access(`${newDir}/tls/${name}`); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    throw new AppError(409, 'DATA_EXISTS', `target directory already has tls/${name}`);
+  }
+  return names;
+}
+
+/** 按 plan 拷贝；中途失败时删除本次写入新目录的文件后抛出 */
+async function applyTlsMigration(oldDir, newDir, names) {
+  if (names.length === 0) return;
+  await fs.mkdir(`${newDir}/tls`, { recursive: true, mode: 0o700 });
+  const written = [];
+  try {
+    for (const name of names) { await fs.copyFile(`${oldDir}/tls/${name}`, `${newDir}/tls/${name}`); written.push(name); }
+  } catch (e) {
+    for (const name of written) await fs.rm(`${newDir}/tls/${name}`, { force: true });
+    throw e;
+  }
 }
 
 // GET/PATCH /api/config 响应层：services[].wsdl 原文不随全量配置往返（spec §5）
@@ -185,8 +210,15 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
           throw new AppError(409, 'DATA_EXISTS', 'target directory already has data.json');
         }
         // 顺序：先拷贝到目标 → 写新路径（失败则回滚 storagePath，旧文件仍完好）→ 最后删旧文件
+        const tlsNames = await planTlsMigration(oldDir, newDir);
         try { await fs.copyFile(oldFile, `${newDir}/data.json`); }
         catch (e) { if (e.code !== 'ENOENT') throw e; }
+        try { await applyTlsMigration(oldDir, newDir, tlsNames); }
+        catch (e) {
+          // 证书没迁成就不能算迁移成功：把本次拷进去的 data.json 一并撤掉，保证可以重试
+          await fs.unlink(`${newDir}/data.json`).catch(() => {});
+          throw e;
+        }
         configStore.storagePath = newDir;
         try {
           await configStore.update((cfg) => applyConfigSettings(cfg, settings));
@@ -195,6 +227,7 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
           throw e;
         }
         try { await fs.unlink(oldFile); } catch {}
+        await fs.rm(`${oldDir}/tls`, { recursive: true, force: true }).catch(() => {});
       } else {
         await configStore.update((cfg) => applyConfigSettings(cfg, settings));
       }
@@ -362,6 +395,9 @@ export function createApi({ configStore, logBuffer, mockEngine }) {
 
   // Ports CRUD（端口一等实体）
   registerPortRoutes(app, { configStore, mockEngine, notifyConfigChange, logBuffer });
+
+  // 全局 HTTPS 证书（查看 / 替换 / 恢复 / 重新生成）
+  registerTlsRoutes(app, { configStore, mockEngine, notifyConfigChange, logBuffer });
 
   // SFTP 虚拟目录文件管理（直接操作磁盘，不依赖引擎运行状态）
   registerSftpRoutes(app, { configStore, mockEngine });

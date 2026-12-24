@@ -282,3 +282,72 @@ describe('PATCH /api/config — allowLan 联动引擎', () => {
     }
   });
 });
+
+describe('PATCH /api/config — 存储目录迁移随迁 HTTPS 证书', () => {
+  const NAMES = ['auto-cert.pem', 'auto-key.pem', 'custom-cert.pem', 'custom-key.pem'];
+  const seedTls = async (root) => {
+    await fs.mkdir(path.join(root, 'tls'), { recursive: true });
+    for (const name of NAMES) await fs.writeFile(path.join(root, 'tls', name), `content of ${name}`);
+  };
+
+  it('迁移时 tls/ 整目录随迁，旧目录的 tls/ 被删除', async () => {
+    const target = tempDir('mock-config-target-');
+    try {
+      await seedTls(dir.path);
+      const r = await ctx.request.patch('/api/config').send({ settings: { storagePath: target.path } });
+      expect(r.status).toBe(200);
+      for (const name of NAMES) {
+        expect(await fs.readFile(path.join(target.path, 'tls', name), 'utf8')).toBe(`content of ${name}`);
+      }
+      await expect(fs.access(path.join(dir.path, 'tls'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      target.cleanup();
+    }
+  });
+
+  it('旧目录没有 tls/ → 迁移照常成功，新目录不产生 tls/', async () => {
+    const target = tempDir('mock-config-target-');
+    try {
+      const r = await ctx.request.patch('/api/config').send({ settings: { storagePath: target.path } });
+      expect(r.status).toBe(200);
+      await expect(fs.access(path.join(target.path, 'tls'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      target.cleanup();
+    }
+  });
+
+  it('新目录 tls/ 已有同名文件 → 409 DATA_EXISTS；先检查后拷贝，新目录不留 data.json，storagePath 不变', async () => {
+    const target = tempDir('mock-config-target-');
+    try {
+      await seedTls(dir.path);
+      await fs.mkdir(path.join(target.path, 'tls'));
+      await fs.writeFile(path.join(target.path, 'tls', 'custom-key.pem'), 'mine');
+      const r = await ctx.request.patch('/api/config').send({ settings: { storagePath: target.path } });
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('DATA_EXISTS');
+      expect(store.storagePath).toBe(dir.path);
+      await expect(fs.access(path.join(target.path, 'data.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await fs.readFile(path.join(target.path, 'tls', 'custom-key.pem'), 'utf8')).toBe('mine');
+    } finally {
+      target.cleanup();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('证书拷贝中途失败 → 清理新目录里本次写入的文件，storagePath 不变，迁移可重试', async () => {
+    const target = tempDir('mock-config-target-');
+    const unreadable = path.join(dir.path, 'tls', 'custom-key.pem');
+    try {
+      await seedTls(dir.path);
+      await fs.chmod(unreadable, 0o000); // 读不出来的源文件让拷贝在最后一个文件上失败
+      const r = await ctx.request.patch('/api/config').send({ settings: { storagePath: target.path } });
+      expect(r.status).toBe(500);
+      expect(store.storagePath).toBe(dir.path);
+      expect(await fs.readdir(path.join(target.path, 'tls'))).toEqual([]);
+      await expect(fs.access(path.join(target.path, 'data.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await fs.readFile(path.join(dir.path, 'tls', 'auto-cert.pem'), 'utf8')).toBe('content of auto-cert.pem');
+    } finally {
+      await fs.chmod(unreadable, 0o600).catch(() => {});
+      target.cleanup();
+    }
+  });
+});
