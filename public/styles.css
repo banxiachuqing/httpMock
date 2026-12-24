@@ -1837,7 +1837,8 @@ dialog.log-detail::backdrop {
 
 .port-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  /* 放大最小列宽（原 280px）+ 卡片头部 8px 间距，保证 HTTP/WS + HTTPS 徽标不挤压操作按钮 */
+  grid-template-columns: repeat(auto-fill, minmax(334px, 1fr));
   gap: var(--s-4);
 }
 
@@ -1902,7 +1903,7 @@ dialog.log-detail::backdrop {
 .port-card-head {
   display: flex;
   align-items: center;
-  gap: var(--s-3);
+  gap: var(--s-2);
 }
 
 /* 卡片开关：勾选框是绝对定位伪元素，label 内容为空导致高度为 0（自动化判为不可见），
