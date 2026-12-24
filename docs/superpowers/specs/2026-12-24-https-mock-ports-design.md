@@ -22,7 +22,7 @@ HTTP 接口与 WebService 都要支持，并且证书可以换成自己的。
 - WebService 端口启用 HTTPS 后，`?wsdl` 回写的地址为 `https://`（关键不变量 11 的语义不变）。
 - 证书默认自动生成（自签），不要求被信任；同时覆盖本机地址，使「只关掉 CA 校验、仍校验域名」的客户端也能通过。
 - 设置面板提供「HTTPS 证书」区块：查看信息、下载证书、替换为自己的证书、恢复自动生成、重新生成。
-- MCP 的 `create_port` 支持启用 HTTPS，AI 也能建 HTTPS 端口。
+- MCP 的 `create_port` / `update_port` 支持启用或关闭 HTTPS，AI 也能建、改 HTTPS 端口。
 - 老配置升级后行为零变化。
 - 从源码运行的 Node 下限提到 ≥20，与新依赖的声明一致。
 
