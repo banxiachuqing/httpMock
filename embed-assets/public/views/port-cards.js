@@ -66,13 +66,20 @@ function buildCard(p, state, lastEntry, api, { onEdit, onDelete } = {}) {
   const head = document.createElement('header');
   head.className = 'port-card-head';
 
+  const httpsHttp = type === 'http' && p.tls === true;
   const badge = document.createElement('span');
   badge.className = 'port-type-badge';
-  badge.dataset.type = type;
-  badge.textContent = type.toUpperCase();
+  if (httpsHttp) {
+    // HTTP 与 HTTPS 互斥：启用 HTTPS 的 HTTP 接口端口只显示 HTTPS 徽标（不带 data-type，走 .port-tls-badge 的绿色）
+    badge.classList.add('port-tls-badge');
+    badge.textContent = 'HTTPS';
+  } else {
+    badge.dataset.type = type;
+    badge.textContent = type.toUpperCase();
+  }
 
   let tlsBadge = null;
-  if (p.tls === true) {
+  if (p.tls === true && !httpsHttp) {
     tlsBadge = document.createElement('span');
     tlsBadge.className = 'port-type-badge port-tls-badge';
     tlsBadge.textContent = 'HTTPS';
